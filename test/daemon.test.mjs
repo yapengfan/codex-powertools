@@ -93,28 +93,29 @@ test('buildLaunchAgentPlist emits valid escaped LaunchAgent XML', () => {
 });
 
 test('readActivePort prefers Codex DevToolsActivePort and falls back to ChatGPT', async t => {
+  const macOS = { platform: 'darwin' };
   const home = await mkdtemp(path.join(tmpdir(), 'codex-cdp-port-'));
   t.after(() => rm(home, { recursive: true, force: true }));
 
-  assert.equal(await readActivePort(home), undefined);
+  assert.equal(await readActivePort(home, macOS), undefined);
 
   const chatgptDir = path.join(home, 'Library/Application Support/ChatGPT');
   await mkdir(chatgptDir, { recursive: true });
   await writeFile(path.join(chatgptDir, 'DevToolsActivePort'), '54321\n/devtools/browser/abc\n');
-  assert.equal(await readActivePort(home), '54321');
+  assert.equal(await readActivePort(home, macOS), '54321');
 
   const codexDir = path.join(home, 'Library/Application Support/Codex');
   await mkdir(codexDir, { recursive: true });
   await writeFile(path.join(codexDir, 'DevToolsActivePort'), '61234\n/devtools/browser/def\n');
-  assert.equal(await readActivePort(home), '61234');
-  assert.deepEqual(await readActivePorts(home), ['61234', '54321']);
+  assert.equal(await readActivePort(home, macOS), '61234');
+  assert.deepEqual(await readActivePorts(home, macOS), ['61234', '54321']);
 
   // Newer ChatGPT port file takes precedence over an older stale Codex port file.
   const older = new Date('2026-11-01T00:00:00Z');
   const newer = new Date('2026-12-01T00:00:00Z');
   await utimes(path.join(codexDir, 'DevToolsActivePort'), older, older);
   await utimes(path.join(chatgptDir, 'DevToolsActivePort'), newer, newer);
-  assert.deepEqual(await readActivePorts(home), ['54321', '61234']);
+  assert.deepEqual(await readActivePorts(home, macOS), ['54321', '61234']);
 });
 
 test('resolveCodexEndpoint falls back past stale ports and ignores incomplete targets', async t => {
@@ -134,6 +135,7 @@ test('resolveCodexEndpoint falls back past stale ports and ignores incomplete ta
   const tried = [];
   const resolved = await resolveCodexEndpoint(undefined, {
     homeDir: home,
+    platform: 'darwin',
     fetchImpl: async url => {
       tried.push(url);
       if (url.includes(':61111/')) throw Error('ECONNREFUSED');
@@ -170,7 +172,9 @@ test('resolveStableNodePath prefers Homebrew symlink and unwraps ephemeral multi
   };
 
   assert.equal(
-    await resolveStableNodePath('/opt/homebrew/Cellar/node/22.15.0/bin/node', { realpathImpl }),
+    await resolveStableNodePath('/opt/homebrew/Cellar/node/22.15.0/bin/node', {
+      realpathImpl, stableCandidates: ['/opt/homebrew/bin/node', '/usr/local/bin/node']
+    }),
     '/opt/homebrew/bin/node'
   );
   assert.equal(

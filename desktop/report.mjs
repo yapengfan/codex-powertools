@@ -17,7 +17,7 @@ export async function buildReport({ home, homes, now = new Date(), cache } = {})
     home, homes, now, cache,
     onUsage(record, session) {
       if (record.time > +now) return;
-      daily.addRecord(record, session.project);
+      daily.addRecord(record, session.project, session.id);
       activityEvents.push([record.time, record.u.total_tokens]);
       if (session.project) pathsSeen.add(session.project);
       if (record.time < +recent) return;
@@ -52,15 +52,19 @@ export async function buildReport({ home, homes, now = new Date(), cache } = {})
   }
   const periods = activity.serialize();
   const paths = [...pathsSeen];
-  const names = new Map(paths.map(path => {
-    const parts = path.split(/[\\/]/).filter(Boolean);
+  // Compare suffixes with the same separator even for multi-level Windows paths.
+  const normalized = paths.map(path => path.split(/[\\/]/).filter(Boolean).join('/'));
+  const names = new Map(paths.map((path, index) => {
+    const parts = normalized[index].split('/');
     let label = parts.pop() || path;
-    while (parts.length && paths.some(other => other !== path && (other === label || other.endsWith('/'+label) || other.endsWith('\\'+label)))) label = parts.pop() + '/' + label;
+    while (parts.length && normalized.some((other,i) => i !== index && (other === label || other.endsWith('/'+label)))) {
+      label = parts.pop() + '/' + label;
+    }
     return [path,label];
   }));
   const days = daily.serialize();
   for (const range of [...Object.values(periods), ...days]) {
-    range.projects = range.projects.map(([path,stats]) => [names.get(path) || '未知项目',stats]);
+    for (const row of range.projects) row[0] = names.get(row[0]) || '未知项目';
   }
   return { quota, limits: [...limits.values()].sort((a,b) => Date.parse(b.at) - Date.parse(a.at)),
     generatedAt: result.generatedAt, periods, days, activityEvents:activityEvents.sort((a,b) => a[0] - b[0]), requests: requests.reverse(),

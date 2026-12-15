@@ -9,6 +9,8 @@ import { buildReport } from './report.mjs';
 import { readBuildInfo } from './release-format.mjs';
 import { runOnCodexPages } from './cdp.mjs';
 import { installSidebar, mountEntry } from './renderer.mjs';
+import { installHomeStudio } from './home-studio.mjs';
+import { homeStudioData } from './home-studio-data.mjs';
 import { installRecords } from './requests-quota.mjs';
 import { customPeriod } from './custom-period.mjs';
 import { installAppearance } from './appearance.mjs';
@@ -47,14 +49,16 @@ export function probeSidebar(expected) {
 }
 
 export async function createSidebarMounter(values = {}) {
-  const [template, beamCss, powerSliderCss, buildInfo] = await Promise.all([
+  const [template, homeTemplate, beamCss, powerSliderCss, buildInfo] = await Promise.all([
     readFile(new URL('./overview.html', import.meta.url), 'utf8'),
+    readFile(new URL('./home-studio.html', import.meta.url), 'utf8'),
     readFile(new URL('./vendor/agy/sidebar-beam.css', import.meta.url), 'utf8'),
     readFile(new URL('./power-slider.css', import.meta.url), 'utf8'),
     values.build ? Promise.resolve(values.build) : readBuildInfo(fileURLToPath(new URL('../', import.meta.url)))
   ]);
   const instance = randomUUID();
-  const helpers = [installRecords, installAppearance, mountComposerBeam, createBeamProgram, customPeriod, installI18n, installLiveQuota, mountComposerParticles, mountEntry];
+  const helpers = [installRecords, installAppearance, mountComposerBeam, createBeamProgram, customPeriod,
+    installI18n, installLiveQuota, mountComposerParticles, installHomeStudio, homeStudioData, mountEntry];
   const runPages = values.runOnPages ?? runOnCodexPages;
   const build = values.buildReport ?? buildReport;
   const resolveHomes = values.localHomes ?? localHomes;
@@ -113,6 +117,7 @@ export async function createSidebarMounter(values = {}) {
     const payload = {
       instance,
       template,
+      homeTemplate,
       beamCss,
       powerSliderCss,
       messages: MESSAGES,

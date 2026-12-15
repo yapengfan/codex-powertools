@@ -1,5 +1,6 @@
 // All injected functions are bundled from this repository by the local launcher.
-export function installSidebar(payload, installRecords, installAppearance, mountComposer, createProgram, customPeriod, installI18n, installLiveQuota, mountParticles, mountEntry) {
+export function installSidebar(payload, installRecords, installAppearance, mountComposer, createProgram, customPeriod,
+  installI18n, installLiveQuota, mountParticles, installHomeStudio, homeStudioData, mountEntry) {
   const key = Symbol.for('codex-powertools.sidebar');
   const previous = window[key];
   if (!payload) {
@@ -751,10 +752,29 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const mergedReport = () => withLiveQuota(report);
   $('.search').prepend(glyph('M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0'));
   const records = installRecords(view, mergedReport(), i18n);
-  const appearance = installAppearance(view,payload.beamCss,mergedReport().quota,mountComposer,createProgram,state?.preview,payload.powerSliderCss,i18n,{ pixels: mountParticles });
+  const appearance = installAppearance(view,payload.beamCss,mergedReport().quota,mountComposer,createProgram,
+    state?.preview,payload.powerSliderCss,i18n,{ pixels: mountParticles },schedule);
   let tab = state?.tab ?? 'overview';
   let usage = state?.usage === 'total' ? 'total' : 'current';
   const overviewReport = () => withLiveQuota(usage === 'current' ? currentReport : report);
+  let studio;
+  function syncHomeStudio() {
+    if (!appearance.homeStudioEnabled) {
+      studio?.dispose();
+      studio = undefined;
+      return;
+    }
+    studio ??= installHomeStudio({
+      template:payload.homeTemplate, i18n, summarize:homeStudioData, glyph, previous:state?.studio,
+      getQuota:() => withLiveQuota(currentReport).quota,
+      openDashboard() {
+        usage = 'current';
+        selectTab('overview');
+        open();
+      }
+    });
+    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport);
+  }
   const languageSelect = $('#language-preference');
   if (languageSelect) {
     languageSelect.value = i18n.preference;
@@ -837,6 +857,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     appearance.setQuota(merged.quota);
     if (tab === 'overview') records.quotaSnapshot(overviewReport().quota);
     if (tab === 'quota') records.quotas();
+    if (studio) schedule();
   });
   applyLanguage();
 
@@ -902,6 +923,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     liveQuota.sync();
     appearance.sync();
     mountEntry({ rail, sidebar, entry, entryIcon, row, label, hideTip });
+    syncHomeStudio();
   }
   function schedule() { if (!frame) frame = requestAnimationFrame(mount); }
   appearance.attach();
@@ -913,7 +935,12 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   window.addEventListener('popstate', close);
   window.addEventListener('resize', hideTip);
   const observer = new MutationObserver(schedule);
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','title','role','data-app-action-sidebar-thread-active','data-app-shell-active-page','data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement','data-composer-surface-variant','data-composer-markdown','contenteditable','class'] });
+  i18n.subscribe(schedule);
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [
+    'data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
+    'title','role','data-app-action-sidebar-thread-active','data-app-shell-active-page','data-app-shell-shared-local-frame',
+    'data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
+    'data-composer-surface-variant','data-composer-markdown','contenteditable','class'] });
   observer.observe(document.documentElement,{ attributes:true, attributeFilter:['class','style','data-theme','lang'] });
   mount();
   const api = {
@@ -938,9 +965,10 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       records.update(merged);
       appearance.setQuota(merged.quota);
       selectTab(tab);
+      if (studio) schedule();
     },
     isOpen: () => host.isConnected,
-    state: () => ({ tab, usage, period:$('#period').value, customRange,
+    state: () => ({ tab, usage, period:$('#period').value, customRange, studio:studio?.state(),
       scrollTop: host.scrollTop, preview: appearance.previewState(), versionMode }),
     dispose() {
       observer.disconnect();
@@ -948,6 +976,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       heatObserver.disconnect();
       i18n.dispose();
       liveQuota.dispose();
+      studio?.dispose();
       appearance.dispose();
       cancelAnimationFrame(frame);
       document.removeEventListener('click', leaveForNavigation, true);

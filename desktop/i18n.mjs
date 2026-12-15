@@ -11,6 +11,26 @@ export const MESSAGES = {
 
     'entry.updateReady': 'Codex Powertools · 软件更新可用',
 
+    'home.trend': '趋势',
+    'home.peak': '峰值 {value}',
+    'home.projects': '全部项目',
+    'home.projectFilter': '筛选项目',
+    'home.all': '全部',
+    'home.last30': '30 天',
+    'home.last7': '7 天',
+    'home.sessions': '会话数',
+    'home.activeDays': '活跃天数',
+    'home.responses': '响应次数',
+    'home.tokens': 'Token 总量',
+    'home.cacheHit': '缓存命中率',
+    'home.topModel': '最常用模型',
+    'home.activity': '近 26 周活动',
+    'home.detail': '{date} · {tokens} Tokens · {responses} 次响应',
+    'home.snapshot': '本机统计 · {time}',
+    'home.dashboard': '完整看板',
+    'home.noQuota': '暂无快照',
+    'home.empty': '所选范围内暂无用量记录',
+
     'overview.usageScopeAria': '用量统计范围',
     'overview.usageCurrentOnline': '当前在线用量',
     'overview.usageCurrentOffline': '当前离线用量',
@@ -140,6 +160,9 @@ export const MESSAGES = {
     'settings.language.zhCN': '简体中文',
     'settings.language.en': 'English',
 
+    'settings.homeStudio.title': '首页看板',
+    'settings.homeStudio.desc': '在 Codex 新会话首页显示本机用量统计和额度快照。',
+
     'settings.composer.title': '输入框流光',
     'settings.composer.workingTitle': '工作时',
     'settings.composer.desc': '沿输入框边缘显示流光。',
@@ -238,6 +261,26 @@ export const MESSAGES = {
     'nav.settings': 'Settings',
 
     'entry.updateReady': 'Codex Powertools · Update available',
+
+    'home.trend': 'Trends',
+    'home.peak': 'Peak {value}',
+    'home.projects': 'All projects',
+    'home.projectFilter': 'Filter by project',
+    'home.all': 'All',
+    'home.last30': '30d',
+    'home.last7': '7d',
+    'home.sessions': 'Sessions',
+    'home.activeDays': 'Active days',
+    'home.responses': 'Responses',
+    'home.tokens': 'Total tokens',
+    'home.cacheHit': 'Cache hit rate',
+    'home.topModel': 'Top model',
+    'home.activity': 'Last 26 weeks',
+    'home.detail': '{date} · {tokens} tokens · {responses} responses',
+    'home.snapshot': 'Local usage · {time}',
+    'home.dashboard': 'Full dashboard',
+    'home.noQuota': 'No snapshot',
+    'home.empty': 'No usage in this range',
 
     'overview.usageScopeAria': 'Usage scope',
     'overview.usageCurrentOnline': 'Current online usage',
@@ -367,6 +410,9 @@ export const MESSAGES = {
     'settings.language.auto': 'Follow Codex',
     'settings.language.zhCN': '简体中文',
     'settings.language.en': 'English',
+
+    'settings.homeStudio.title': 'Home Studio',
+    'settings.homeStudio.desc': 'Show local usage and quota snapshots on the Codex new chat page.',
 
     'settings.composer.title': 'Composer beam',
     'settings.composer.workingTitle': 'While working',

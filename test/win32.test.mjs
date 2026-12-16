@@ -154,6 +154,7 @@ test('buildWindowsStartScript and buildWindowsAutostartCommand safely escape Uni
     supervisorPath: "C:\\Users\\O'Brien\\AppData\\Local\\Codex Powertools\\supervisor.mjs",
     daemonArgs: ['--port', '0', '--home', 'C:\\Users\\高阳\\.codex']
   });
+  assert.match(script, /Get-Content -Encoding UTF8 .*boot\.json/);
   assert.match(script, /Start-Process -FilePath \$nodePath -ArgumentList \$argLine -WindowStyle Hidden/);
   assert.match(script, /O''Brien/);
   assert.match(script, /--port 0 --home C:\\Users\\高阳\\\.codex/);

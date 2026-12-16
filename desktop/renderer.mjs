@@ -840,6 +840,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       : t('footer.total');
     $('footer').textContent = footerPrefix +
       ' · ' + formatTime(snapshot.generatedAt) + (snapshot.partial ? ' · ' + t('footer.partial') : '');
+    $('footer').title = snapshot.issues ? t('home.issueCounts', snapshot.issues) : '';
     appearance.sync();
   }
   function applyLanguage() {

@@ -16,7 +16,7 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
   const chart = $('.chart');
   const summary = $('#summary');
   let report, totalReport, quota, data, locale;
-  let count, compact, date, utcDate, month, utcMonth, clock;
+  let compact, date, utcDate, month, utcMonth, clock;
   const accountMode = () => filters.source === 'account';
 
   function anchor(workspace) {
@@ -126,10 +126,10 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       el.dataset.stat = key;
       const tokenMetric = key === 'tokens' || key === 'peakDailyTokens';
       el.textContent = n == null ? '—' : key === 'topModel' ? n : key === 'cacheHit' ? n.toFixed(1) + '%'
-        : tokenMetric ? compact.format(n)
+        : tokenMetric ? i18n.formatCount(n, compact.format)
         : key === 'longestRunningTurnSec' ? [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':')
-        : count.format(n);
-      el.title = n != null && tokenMetric ? count.format(n) : el.textContent;
+        : i18n.formatCount(n);
+      el.title = n != null && tokenMetric ? i18n.formatCount(n) : el.textContent;
     }
     $('#dashboard span').textContent = t(account ? 'home.localDashboard' : 'home.dashboard');
     showHistoryStatus(account ? null : selectedReport.historyState);
@@ -183,7 +183,7 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       });
       months.replaceChildren(...labels);
     }
-    const caption = trend ? (account && series.every(c=>c.tokens == null) ? t('home.accountNoBuckets') : t('home.peak', { value:compact.format(max) })) : t('home.activity');
+    const caption = trend ? (account && series.every(c=>c.tokens == null) ? t('home.accountNoBuckets') : t('home.peak', { value:i18n.formatCount(max, compact.format) })) : t('home.activity');
     summary.textContent = caption;
     chart.className = 'chart ' + (trend ? 'trend' : 'heatmap');
     chart.setAttribute('aria-label', trend ? t('home.' + metric) : t('overview.heatmapTitle'));
@@ -199,11 +199,11 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
         el.toggleAttribute('data-empty', !level);
       } else el.dataset.level = Math.ceil(level * 4);
       const interval = chartDate.format(cell.start) + (cell.end && cell.end !== cell.start ? ' – ' + chartDate.format(cell.end) : '');
-      const tokens = trend && cell.tokens != null ? count.format(cell.tokens) : i18n.formatHeatmapTokens(cell.tokens);
+      const tokens = i18n.formatCount(cell.tokens);
       const text = account
         ? t(cell.tokens == null ? 'home.accountUnknown' : cell.unknown ? 'home.accountPartialDetail' : 'home.accountDetail',
           { date:interval, tokens })
-        : t('home.detail', { date:interval, tokens, responses:count.format(cell.responses) });
+        : t('home.detail', { date:interval, tokens, responses:i18n.formatCount(cell.responses) });
       el.title = text;
       el.setAttribute('role','img');
       el.setAttribute('aria-label',text);
@@ -277,7 +277,6 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       if (translate) {
         host.lang = locale = i18n.locale;
         i18n.applyDom(root);
-        count = new Intl.NumberFormat(i18n.intlLocale);
         compact = new Intl.NumberFormat(i18n.intlLocale, { notation:'compact', maximumFractionDigits:1 });
         date = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short', day:'numeric' });
         utcDate = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short', day:'numeric', timeZone:'UTC' });

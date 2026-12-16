@@ -44,9 +44,18 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     /* Compact only the native greeting immediately preceding a mounted Codex panel. */
     :has(+ #codex-powertools-home-studio) .pb-24:has([data-testid="home-icon"]){padding-bottom:0;flex-grow:0}
     :has(+ #codex-powertools-home-studio) :has(> [data-testid="home-icon"] + .heading-xl){
-      flex-direction:row;gap:10px;width:min(100%,640px);align-items:center
+      flex-direction:row;gap:10px;width:100%;align-items:center
     }
     :has(+ #codex-powertools-home-studio) [data-testid="home-icon"]{width:24px;height:24px;opacity:.75}
+    :has(+ #codex-powertools-home-studio) .min-h-28:has([data-testid="home-icon"]){min-height:34px}
+    @media (min-height:800px) {
+      [class~="sm:home-composer-centered"]:has(#codex-powertools-home-studio + [data-home-feed-composer]){
+        grid-template-rows:136px auto 1fr
+      }
+    }
+    [class~="sm:home-composer-centered"]:has(#codex-powertools-home-studio + [data-home-feed-composer]) .text-center:has(h1 [data-headline]){
+      text-align:start
+    }
     #codex-powertools-entry{-webkit-app-region:no-drag;display:flex;align-items:center;justify-content:center}
     #codex-powertools-entry:not([data-menu-row],[data-variant]){
       flex:none;width:36px;height:36px;
@@ -227,7 +236,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
 
   const formatTime = value => i18n.locale === 'en' ? i18n.formatNumericDate(value)
     : new Date(value).toLocaleString(i18n.intlLocale, { hour12: false });
-  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+  const compactEnglish = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+  const compact = n => i18n.formatCount(n, compactEnglish.format);
   const localDate = d => [String(d.getFullYear()).padStart(4, '0'), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
   const displayModel = m => (!m || m === '未知模型') ? t('common.unknownModel') : m;
   const displayProject = p => (!p || p === '未知项目') ? t('common.unknownProject') : p;
@@ -391,7 +401,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       button.style.setProperty('--cell', colors[level]);
       button.setAttribute('aria-label', t('overview.heatTip', {
         interval,
-        tokens: i18n.formatHeatmapTokens(n)
+        tokens: i18n.formatCount(n)
       }));
       button.onpointerenter = button.onfocus = button.onclick = () => showHeatTip(button);
       button.onpointerleave = button.onblur = hideHeatTip;
@@ -550,9 +560,6 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     const snapshot = currentReport.accountUsage ?? { state:'unavailable', value:null };
     const value = snapshot.value;
     const data = homeStudioData(currentReport, { source:'account', days:accountDays });
-    const exact = new Intl.NumberFormat(i18n.intlLocale);
-    const number = n => n == null ? '—' : compact.format(n);
-    const fullNumber = n => n == null ? '—' : exact.format(n);
     const duration = n => {
       if (n == null) return '—';
       const seconds = Math.floor(n);
@@ -584,12 +591,12 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       add(card, 'small', detail);
     };
     stat(t(accountDays ? 'overview.account.reportedTokens' : 'overview.account.lifetimeTokens'),
-      number(data.tokens), t(accountDays ? 'overview.account.reportedRangeDetail' : 'overview.account.lifetimeDetail'));
-    stat(t('overview.account.activeDays'), number(data.activeDays), t('overview.account.activeDaysDetail'));
-    stat(t('overview.account.peakDailyTokens'), number(data.peakDailyTokens), t('overview.account.lifetimeMetric'));
+      compact(data.tokens), t(accountDays ? 'overview.account.reportedRangeDetail' : 'overview.account.lifetimeDetail'));
+    stat(t('overview.account.activeDays'), compact(data.activeDays), t('overview.account.activeDaysDetail'));
+    stat(t('overview.account.peakDailyTokens'), compact(data.peakDailyTokens), t('overview.account.lifetimeMetric'));
     stat(t('overview.account.longestTurn'), duration(data.longestRunningTurnSec), t('overview.account.lifetimeMetric'));
-    stat(t('overview.account.currentStreak'), number(data.currentStreakDays), t('overview.account.lifetimeMetric'));
-    stat(t('overview.account.longestStreak'), number(data.longestStreakDays), t('overview.account.lifetimeMetric'));
+    stat(t('overview.account.currentStreak'), compact(data.currentStreakDays), t('overview.account.lifetimeMetric'));
+    stat(t('overview.account.longestStreak'), compact(data.longestStreakDays), t('overview.account.lifetimeMetric'));
 
     const timeline = data.accountTimeline ?? [];
     const calendar = $('#account-calendar');
@@ -602,7 +609,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       cell.toggleAttribute('data-unknown', day.unknown);
       const label = day.tokens == null
         ? t('overview.account.dayUnknown', { date:day.date })
-        : t('overview.account.dayTokens', { date:day.date, tokens:i18n.formatHeatmapTokens(day.tokens) });
+        : t('overview.account.dayTokens', { date:day.date, tokens:i18n.formatCount(day.tokens) });
       cell.title = label;
       cell.setAttribute('role', 'img');
       cell.setAttribute('aria-label', label);
@@ -628,7 +635,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       const label = !hasValue
         ? t('overview.account.binUnknown', { start, end })
         : t('overview.account.binTokens', {
-          start, end, tokens:fullNumber(bin.tokens),
+          start, end, tokens:i18n.formatCount(bin.tokens),
           partial:bin.unknown ? t('overview.account.partialSuffix') : ''
         });
       bar.title = label;
@@ -639,7 +646,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     const daily = $('#account-daily');
     daily.replaceChildren();
     const rows = (data.accountDaily ?? []).slice().reverse();
-    $('#account-day-count').textContent = t('overview.account.reportedDays', { count:exact.format(rows.length) });
+    $('#account-day-count').textContent = t('overview.account.reportedDays', { count:i18n.formatCount(rows.length) });
     if (!rows.length) {
       const row = add(daily, 'tr', '');
       const empty = add(row, 'td', t('overview.account.noDaily'));
@@ -648,8 +655,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       for (const day of rows) {
         const row = add(daily, 'tr', '');
         add(row, 'td', day.date);
-        const tokens = add(row, 'td', fullNumber(day.tokens));
-        tokens.title = fullNumber(day.tokens);
+        const tokens = add(row, 'td', i18n.formatCount(day.tokens));
+        tokens.title = i18n.formatCount(day.tokens);
         add(row, 'td', t('overview.account.reported'));
       }
     }
@@ -658,7 +665,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       const start = value.earliestDate ?? data.accountCoverageStart ?? '—';
       const end = value.latestDate ?? data.accountCoverageEnd ?? '—';
       $('#account-coverage').textContent = t('overview.account.coverage', {
-        start, end, count:exact.format(value.daily?.length ?? data.accountLifetimeReportedDays ?? 0)
+        start, end, count:i18n.formatCount(value.daily?.length ?? data.accountLifetimeReportedDays ?? 0)
       }) + ' · ' + t(value.dailySumMatchesLifetime ? 'overview.account.reconciled' : 'overview.account.incomplete');
     } else {
       $('#account-coverage').textContent = t('overview.account.noData');
@@ -702,14 +709,14 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     const snapshot = Date.parse(generatedAt);
     const series = cells.filter(c => c.start <= snapshot && c.end > c.start);
     $('.grid').replaceChildren();
-    tile(t('overview.tile.responses'), compact.format(totals.responses), t('overview.tile.responsesDetail'), series.map(s => s.responses), 'M3 8h15m-4-4 4 4-4 4 M21 16H6m4 4-4-4 4-4', 'var(--blue)');
-    tile(t('overview.tile.totalTokens'), compact.format(totals.tokens), t('overview.tile.tokensDetail', {
-      input: compact.format(totals.input),
-      output: compact.format(totals.output)
+    tile(t('overview.tile.responses'), compact(totals.responses), t('overview.tile.responsesDetail'), series.map(s => s.responses), 'M3 8h15m-4-4 4 4-4 4 M21 16H6m4 4-4-4 4-4', 'var(--blue)');
+    tile(t('overview.tile.totalTokens'), compact(totals.tokens), t('overview.tile.tokensDetail', {
+      input: compact(totals.input),
+      output: compact(totals.output)
     }), series.map(s => s.tokens), 'm12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5', 'var(--violet)');
     const rate = s => s.input ? 100 * s.cached / s.input : null;
     tile(t('overview.tile.cacheHit'), totals.input ? rate(totals).toFixed(1) + '%' : '—', t('overview.tile.cachedDetail', {
-      cached: compact.format(totals.cached)
+      cached: compact(totals.cached)
     }), series.map(rate), 'M19 8a8 8 0 0 0-13-2L3 9m0-5v5h5 M5 16a8 8 0 0 0 13 2l3-3m0 5v-5h-5', 'var(--mint)');
     // Historical ranges end at midnight (exclusive); include records at the snapshot itself.
     const heatEnd = period === 'rolling' ? snapshot + 1 : Math.min(end, snapshot + 1);
@@ -728,7 +735,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     const other = { name: t('overview.otherModels'), color: 'var(--muted)' };
     const ring = $('#model-ring');
     ring.hidden = !totals.tokens;
-    ring.querySelector('strong').textContent = compact.format(totals.tokens);
+    ring.querySelector('strong').textContent = compact(totals.tokens);
     let percent = 0;
     const stops = [];
     const share = tokens => totals.tokens ? tokens / totals.tokens * 100 : 0;
@@ -741,7 +748,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       const item = add(parent, 'div', '', 'model');
       const row = add(item, 'div', '', 'row');
       add(row, 'b', model).style.setProperty('--dot', color);
-      add(row, 'span', compact.format(tokens));
+      add(row, 'span', compact(tokens));
       add(item, 'small', share(tokens).toFixed(1) + '%');
     }
     for (const { name, tokens, color } of featured) {
@@ -770,7 +777,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       const item = add(parent,'div','','project');
       const row = add(item,'div','','row');
       add(row,'span',projectName);
-      add(row,'small',compact.format(stats.tokens));
+      add(row,'small',compact(stats.tokens));
       const byModel = new Map(stats.modelTokens);
       const segments = featured.map(({ rawName, name, color }) => ({ name, color, tokens: byModel.get(rawName) ?? 0 }))
         .filter(segment => segment.tokens > 0);
@@ -779,7 +786,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       const bar = add(item, 'div', '', 'project-bar');
       const breakdown = segments.map(({ name, tokens }) => t('overview.projectBreakdownItem', {
         name,
-        tokens: tokens.toLocaleString(i18n.intlLocale)
+        tokens: i18n.formatCount(tokens)
       }));
       bar.title = breakdown.join('\n');
       bar.setAttribute('role', 'img');
@@ -804,8 +811,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     function addModelStats(parent, [rawName, stats]) {
       const row = add(parent,'tr','');
       add(row,'td',displayModel(rawName));
-      for (const n of [stats.responses, compact.format(stats.input), stats.input ? rate(stats).toFixed(1)+'%' : '—',
-        compact.format(stats.output), compact.format(stats.tokens)]) add(row,'td',n,'numeric');
+      for (const n of [i18n.formatCount(stats.responses), compact(stats.input), stats.input ? rate(stats).toFixed(1)+'%' : '—',
+        compact(stats.output), compact(stats.tokens)]) add(row,'td',n,'numeric');
     }
     for (const model of modelStats.slice(0, detailLimit)) addModelStats(body, model);
     if (modelStats.length > detailLimit) {

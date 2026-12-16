@@ -55,6 +55,7 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   await home.locator('[aria-busy="false"]').waitFor();
   assert.ok(await original.evaluate(el => el.isConnected));
   const box = await home.boundingBox();
+  assert.ok(box.width <= 552);
   const welcome = await page.locator('#welcome').boundingBox();
   assert.ok(welcome.y + welcome.height <= box.y && box.y + box.height <= (await composer.boundingBox()).y);
   assert.equal(await home.locator('.heatmap .cell').count(), 182);
@@ -66,6 +67,9 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   const overview = home.locator('button[data-view="overview"]');
   assert.match(await overview.innerText(), /概览/);
   const largeCell = home.locator('.heatmap .cell[title*="万"], .heatmap .cell[title*="亿"]').first();
+  const tokens = home.locator('[data-stat="tokens"]');
+  assert.match(await tokens.innerText(), /[万亿]/);
+  assert.equal(await tokens.getAttribute('title'), await tokens.innerText());
   await largeCell.hover();
   assert.equal(await home.locator('#summary').innerText(), await largeCell.getAttribute('title'));
   const color = () => home.locator('.panel').evaluate(el => getComputedStyle(el).backgroundColor);

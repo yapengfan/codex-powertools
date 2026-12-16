@@ -14,7 +14,7 @@ export function installRecords(view, report, i18n) {
     const loc = intlLocale();
     if (loc === fmtLocale) return;
     fmtLocale = loc;
-    number = new Intl.NumberFormat(loc);
+    number = i18n?.formatCount ?? new Intl.NumberFormat(loc).format;
     datetime = i18n?.locale === 'en' ? i18n.formatNumericDate : new Intl.DateTimeFormat(loc, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format;
   }
   const fullDate = ms => i18n?.locale === 'en' ? i18n.formatNumericDate(ms)
@@ -54,7 +54,7 @@ export function installRecords(view, report, i18n) {
       modelCell.title = thread.title + ' · ' + thread.id;
       row.append(date,modelCell);
       const hit = r.input ? (r.cached/r.input*100).toFixed(1)+'%' : '—';
-      for (const v of [number.format(r.input),number.format(r.cached),hit,number.format(r.output),number.format(r.total)]) row.append(el('td',v,'numeric'));
+      for (const v of [number(r.input),number(r.cached),hit,number(r.output),number(r.total)]) row.append(el('td',v,'numeric'));
       if (r.cacheDrop) {
         row.className = 'drop';
         row.children[4].classList.add('ratio');
@@ -69,12 +69,12 @@ export function installRecords(view, report, i18n) {
     $('#prev').disabled = !page;
     $('#next').disabled = (page+1)*pageSize >= rows.length;
     $('.pager output').textContent = rows.length
-      ? tr('requests.pagerRange', '近 31 天 · ' + (page*pageSize+1) + '–' + Math.min((page+1)*pageSize,rows.length) + ' / ' + number.format(rows.length) + ' 条', {
+      ? tr('requests.pagerRange', '近 31 天 · ' + (page*pageSize+1) + '–' + Math.min((page+1)*pageSize,rows.length) + ' / ' + number(rows.length) + ' 条', {
         start: page * pageSize + 1,
         end: Math.min((page + 1) * pageSize, rows.length),
-        total: number.format(rows.length)
+        total: number(rows.length)
       })
-      : tr('requests.pagerEmpty', '近 31 天 · ' + number.format(rows.length) + ' 条', { total: number.format(rows.length) });
+      : tr('requests.pagerEmpty', '近 31 天 · ' + number(rows.length) + ' 条', { total: number(rows.length) });
   }
   function appendQuotaWindows(windows, sample) {
     for (const w of [sample.primary,sample.secondary].filter(Boolean)) {

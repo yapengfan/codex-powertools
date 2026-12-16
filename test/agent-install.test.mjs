@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareInstall, runWindowsInstallTransaction } from '../desktop/agent.mjs';
-import { startWindowsAutostartScript, readWindowsSupervisorState, waitForWindowsDaemonReady } from '../desktop/win32.mjs';
+import { startWindowsAutostartScript, readWindowsSupervisorState, waitForWindowsDaemonReady, startWindowsSupervisor, stopWindowsSupervisor } from '../desktop/win32.mjs';
 
 const makeRoot = () => mkdtemp(path.join(tmpdir(), 'codex-install-rollback-'));
 const ready = release => ({running:true, ready:true, readyRelease:release, supervisorAlive:true, childAlive:true, startedAt:100});
@@ -273,4 +273,41 @@ test('rollback never claims success for a restored legacy supervisor without a r
   }),/旧版文件已恢复，但旧版守护未报告可验证的版本就绪状态/);
   assert.equal(restored,true);
   assert.equal(JSON.parse(await readFile(boot,'utf8')).active,'old-version');
+});
+
+
+test('Windows isolated real supervisor waits for the launcher worker health handshake', {
+  skip:process.platform !== 'win32' ? 'Windows process integration' : false,
+  timeout:90000
+}, async t => {
+  const root=await makeRoot();
+  t.after(async()=>{
+    try { assert.equal(await stopWindowsSupervisor(root),true); }
+    finally { await rm(root,{recursive:true,force:true}); }
+  });
+  const release='0.4.0-integration';
+  const workerDir=path.join(root,'versions',release,'desktop');
+  await mkdir(workerDir,{recursive:true});
+  await copyFile(new URL('../desktop/launcher.mjs',import.meta.url),path.join(root,'launcher.mjs'));
+  const supervisorPath=path.join(root,'supervisor.mjs');
+  await copyFile(new URL('../desktop/win32-supervisor.mjs',import.meta.url),supervisorPath);
+  await writeFile(path.join(root,'boot.json'),JSON.stringify({active:release,previous:null,started:false}));
+  await writeFile(path.join(workerDir,'managed.mjs'),[
+    'import {setTimeout as delay} from "node:timers/promises";',
+    'export async function start({health}) {',
+    '  await delay(600);',
+    '  health("waiting");',
+    '  await delay(30000);',
+    '}'
+  ].join('\n'));
+  const state=await startWindowsSupervisor({
+    nodePath:process.execPath,supervisorPath,runtimeRoot:root,expectedRelease:release
+  });
+  assert.equal(state.ready,true);
+  assert.equal(state.readyRelease,release);
+  const marker=JSON.parse(await readFile(path.join(root,'daemon-ready.json'),'utf8'));
+  assert.equal(marker.pid,state.childPid);
+  assert.equal(marker.phase,'waiting');
+  assert.equal(marker.release,release);
+  assert.ok(marker.readyAt>=state.startedAt);
 });

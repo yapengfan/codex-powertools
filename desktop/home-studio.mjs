@@ -77,13 +77,29 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     tiles.push({ label, value });
   }
 
+  function showHistoryStatus(state) {
+    const loading = Boolean(state);
+    $('.panel').setAttribute('aria-busy', String(state === 'loading'));
+    project.disabled = loading || accountMode();
+    for (const control of root.querySelectorAll('[data-view],[data-days]')) control.disabled = loading;
+    if (!loading) return;
+    if (!project.options.length) project.add(new Option(t('home.projects'), ''));
+    for (const value of root.querySelectorAll('[data-stat]')) value.textContent = value.title = '—';
+    summary.textContent = t('home.' + state);
+    $('.month-labels').hidden = true;
+    chart.replaceChildren();
+    chart.className = 'chart pending';
+    $('.legend').hidden = $('.axis').hidden = $('#metric').hidden = true;
+    $('#snapshot').textContent = $('#snapshot').title = '';
+  }
+
   function drawStats() {
     const selectedReport = filters.source === 'total' ? totalReport ?? report : report;
     const account = accountMode();
     data = summarize(selectedReport, filters);
     project.closest('.project').hidden = account;
     project.disabled = account;
-    if (!account) {
+    if (!account && !selectedReport.historyState) {
       if (filters.project && !data.projects.includes(filters.project)) {
         filters.project = '';
         data = summarize(selectedReport, filters);
@@ -116,6 +132,8 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       el.title = n != null && tokenMetric ? count.format(n) : el.textContent;
     }
     $('#dashboard span').textContent = t(account ? 'home.localDashboard' : 'home.dashboard');
+    showHistoryStatus(account ? null : selectedReport.historyState);
+    if (!account && selectedReport.historyState) return;
     if (account) {
       const has = data.accountObservedAt;
       const stamp = t(data.accountState === 'stale' ? 'home.accountStale' : 'home.accountSnapshot', { date:data.accountLatestDate ?? '—' });

@@ -11,7 +11,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   let currentReport = payload.currentReport ?? report;
   if (previous?.instance === payload.instance) {
     previous.syncLocale?.(payload.codexLocale);
-    previous.update(report, currentReport);
+    previous.update(report, currentReport, payload.revision);
     const action = previous.syncUpdates?.(payload.updates);
     return { mounted: true, visible: previous.visible(), cycle: previous.syncCycle(payload.cycleResult), action };
   }
@@ -965,6 +965,15 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     selectUsageButton(usage);
     const requestsButton = view.querySelector('[data-tab="requests"]');
     if (requestsButton) requestsButton.hidden = usage === 'account';
+    const waiting = report.historyState && usage !== 'account' && (tab === 'overview' || tab === 'requests');
+    $('footer').setAttribute('role', 'status');
+    if (waiting) {
+      $('#' + tab).hidden = true;
+      $('footer').hidden = false;
+      $('footer').textContent = t('home.' + report.historyState);
+      appearance.sync();
+      return;
+    }
     if (tab === 'overview') render();
     if (tab === 'requests') records.requests();
     if (tab === 'quota') { records.quotas(); syncCycle(); }
@@ -1113,8 +1122,10 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     generatedAt: report.generatedAt,
     currentGeneratedAt: currentReport.generatedAt,
     visible: () => entry.getBoundingClientRect().width > 0,
-    update(next, nextCurrent) {
-      if (report.generatedAt === next.generatedAt && currentReport.generatedAt === nextCurrent.generatedAt) return;
+    revision: payload.revision,
+    update(next, nextCurrent, revision) {
+      if (revision && revision === api.revision) return;
+      api.revision = revision;
       const previousLimit = latestDate();
       report = next;
       currentReport = nextCurrent;

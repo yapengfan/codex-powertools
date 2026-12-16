@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { defaultHome } from './history.mjs';
-import { buildReport } from './report.mjs';
+import { createReportScanner } from './report-scanner.mjs';
 import { readAccountIdentity, readAccountUsage, createAccountUsageCache } from './account-usage.mjs';
 import { readBuildInfo } from './release-format.mjs';
 import { runOnCodexPages } from './cdp.mjs';
@@ -42,7 +42,7 @@ export function probeSidebar(expected) {
   if (!existing || existing.instance !== expected.instance) {
     return { mounted: false, visible: false, upToDate: false };
   }
-  const upToDate = existing.generatedAt === expected.generatedAt
+  const upToDate = existing.revision === expected.revision && existing.generatedAt === expected.generatedAt
     && existing.currentGeneratedAt === expected.currentGeneratedAt;
   existing.syncLocale?.(expected.codexLocale);
   const action = existing.syncUpdates?.(expected.updates);
@@ -61,12 +61,10 @@ export async function createSidebarMounter(values = {}) {
   const helpers = [installRecords, installAppearance, mountComposerBeam, createBeamProgram, customPeriod,
     installI18n, installLiveQuota, mountComposerParticles, installHomeStudio, homeStudioData, mountEntry];
   const runPages = values.runOnPages ?? runOnCodexPages;
-  const build = values.buildReport ?? buildReport;
+  const scan = createReportScanner(values);
   const resolveHomes = values.localHomes ?? localHomes;
   const detectLocale = values.readCodexLocale ?? readCodexLocale;
   const nowFn = values.now ?? (() => new Date());
-  const cache = values.cache === false ? undefined : new Map();
-  const currentCache = values.cache === false ? undefined : new Map();
   const home = values.home ?? defaultHome();
   const currentHome = values['preview-home'] ?? home;
   const accountRead = values.readAccountUsage ?? readAccountUsage;
@@ -81,40 +79,36 @@ export async function createSidebarMounter(values = {}) {
       }) : null;
   const cycles = values.watch && !values.offline ? createCycleRunner(currentHome, values.app) : null;
   const tickCycles = results => cycles?.tick(results.map(r => r.cycle));
-  let report, currentReport;
-  let refreshPromise;
+  let report = { historyState:'loading', generatedAt:nowFn().toISOString(),
+    requests:[], threads:{}, days:[], limits:[], activityEvents:[] };
+  let currentReport = report;
+  let refreshPromise, nextScan = 0;
   let lastMountedKey = '';
-  async function ensureReports() {
-    if (report && nowFn().getTime() - Date.parse(report.generatedAt) < 30000) return;
-    if (!refreshPromise) {
-      refreshPromise = (async () => {
-        const homes = await resolveHomes(currentHome, home);
-        const uniqueHomes = [...new Set(homes.map(dir => path.resolve(dir)))];
-        const resolvedCurrent = path.resolve(currentHome);
-        const now = nowFn();
-        if (uniqueHomes.length === 1 && uniqueHomes[0] === resolvedCurrent) {
-          report = await build({ homes: uniqueHomes, cache, now });
-          currentReport = report;
-          currentCache?.clear();
-        } else {
-          [report, currentReport] = await Promise.all([
-            build({ homes: uniqueHomes, cache, now }),
-            build({ home:currentHome, cache:currentCache, now })
-          ]);
-        }
-        if (account) {
-          const same = currentReport === report;
-          currentReport = { ...currentReport, accountUsage:account.snapshot() };
-          if (same) report = currentReport;
-        }
-      })().finally(() => { refreshPromise = undefined; });
-    }
-    await refreshPromise;
+  function ensureReports() {
+    if (refreshPromise) return refreshPromise;
+    if (nowFn().getTime() < nextScan) return Promise.resolve();
+    refreshPromise = (async () => {
+      const homes = await resolveHomes(currentHome, home);
+      [report, currentReport] = await scan({ homes, currentHome, now:nowFn() });
+      // A cold scan may take longer than the TTL. Start it at completion.
+      nextScan = nowFn().getTime() + 30000;
+    })().catch(error => {
+      nextScan = nowFn().getTime() + 10000;
+      if (report.historyState) currentReport = report = { ...report, historyState:'retry' };
+      throw error;
+    }).finally(() => { refreshPromise = undefined; });
+    return refreshPromise;
+  }
+  function warmup() {
+    void account?.refresh();
+    void ensureReports().catch(() => {}); // keep the last good report and retry
   }
   async function mountOnce(port = values.port) {
-    await account?.checkIdentity();
-    void account?.refresh();
-    await ensureReports();
+    // Never make the first paint wait for account RPCs. On later polls
+    // validate ownership before reusing an existing account snapshot.
+    if (account?.snapshot().value) await account.checkIdentity();
+    if (values.watch || values.progressive) warmup();
+    else { void account?.refresh(); await ensureReports(); }
     const codexLocale = (await detectLocale(currentHome))
       ?? (path.resolve(currentHome) !== path.resolve(home) ? await detectLocale(home) : null);
     const accountSnapshot = account?.snapshot();
@@ -125,10 +119,10 @@ export async function createSidebarMounter(values = {}) {
     const accountKey = accountSnapshot
       ? `${accountSnapshot.state}:${accountSnapshot.value?.observedAt ?? ''}:${accountSnapshot.value?.summary?.lifetimeTokens ?? ''}`
       : '';
-    const key = `${report.generatedAt}|${currentReport.generatedAt}|${accountKey}`;
+    const key = `${report.historyState ?? "ready"}|${report.generatedAt}|${currentReport.generatedAt}|${accountKey}`;
     if (lastMountedKey === key) {
       const probe = await runPages(port, probeSidebar, {
-        instance,
+        instance, revision:key,
         generatedAt: report.generatedAt,
         currentGeneratedAt: currentReport.generatedAt,
         cycleResult: cycles?.result,
@@ -141,7 +135,7 @@ export async function createSidebarMounter(values = {}) {
       if (probe.length && probe.every(r => r.upToDate)) { tickCycles(probe); return probe; }
     }
     const payload = {
-      instance,
+      instance, revision:key,
       template,
       homeTemplate,
       beamCss,
@@ -164,13 +158,9 @@ export async function createSidebarMounter(values = {}) {
     lastMountedKey = key;
     return results;
   }
-  mountOnce.warmup = () => {
-    void (async () => {
-      await account?.checkIdentity();
-      void account?.refresh();
-      await ensureReports();
-    })().catch(() => {});
-  };
+  mountOnce.warmup = warmup;
+  mountOnce.ready = ensureReports;
+  mountOnce.close = () => scan.close?.();
   return mountOnce;
 }
 
@@ -179,7 +169,7 @@ export async function mountSidebar(values) {
     for (const r of await runOnCodexPages(values.port,installSidebar,null)) console.log(r.removed ? '已移除 Powertools' : '此页面未挂载 Powertools');
     return;
   }
-  const mountOnce = await createSidebarMounter({ ...values, cache: Boolean(values.watch) });
+  const mountOnce = await createSidebarMounter({ ...values, progressive:true, cache: Boolean(values.watch) });
   let status = '';
   do {
     let interval = 5000;
@@ -188,6 +178,12 @@ export async function mountSidebar(values) {
       const message = results.some(r => r.visible) ? 'Codex Powertools 入口已显示' : '等待 Codex 侧栏出现';
       if (message !== status) console.log(message);
       status = message;
+      if (!values.watch) {
+        try {
+          await mountOnce.ready();
+          await mountOnce(values.port);
+        } finally { await mountOnce.close(); }
+      }
     } catch (err) {
       if (!values.watch) throw err;
       interval = 2000;

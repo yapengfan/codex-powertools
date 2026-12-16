@@ -210,3 +210,34 @@ test('Windows prefers a visible fixed-port client and never restarts a conflicti
   assert.deepEqual(decideDaemonAction([{ ...hidden, cdpPort:'9222' }, current], state, opts),
     { action: 'attach', pid: 2, port: '9333' });
 });
+
+
+test('Windows waits when every matching process is hidden or has unknown window state', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0 };
+  const options = { requireVisible: true, fixedPort: '9333', now: 50000 };
+  const hidden9333 = { pid: 9333, hasWindow: false, hasCdp: true, cdpPort: '9333', elapsedSeconds: 2 };
+  const hiddenOther = { pid: 9444, hasWindow: false, hasCdp: false, elapsedSeconds: 2 };
+  const unknown9333 = { ...hidden9333, pid: 9555, hasWindow: undefined };
+
+  assert.deepEqual(decideDaemonAction([hidden9333, hiddenOther], state, options),
+    { action: 'wait_visible' });
+  assert.deepEqual(decideDaemonAction([unknown9333, hiddenOther], state, options),
+    { action: 'wait_visible' });
+  assert.deepEqual(decideDaemonAction([hidden9333], state, options),
+    { action: 'wait_visible' });
+});
+
+test('Windows selects only a unique visible target and keeps hidden instances out of CDP selection', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0 };
+  const options = { requireVisible: true, fixedPort: '9333', now: 50000 };
+  const hidden = { pid: 1, hasWindow: false, hasCdp: true, cdpPort: '9222', elapsedSeconds: 2 };
+  const visible = { pid: 2, hasWindow: true, hasCdp: true, cdpPort: '9333', elapsedSeconds: 2 };
+  const plainVisible = { pid: 3, hasWindow: true, hasCdp: false, elapsedSeconds: 2 };
+
+  assert.deepEqual(decideDaemonAction([hidden, visible], state, options),
+    { action: 'attach', pid: 2, port: '9333' });
+  assert.deepEqual(decideDaemonAction([hidden, plainVisible], state, options),
+    { action: 'relaunch', pid: 3 });
+  assert.deepEqual(decideDaemonAction([plainVisible, { ...plainVisible, pid: 4 }], state, options),
+    { action: 'wait_visible', reason: 'ambiguous' });
+});

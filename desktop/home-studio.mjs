@@ -115,6 +115,7 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
         : count.format(n);
       el.title = n != null && tokenMetric ? count.format(n) : el.textContent;
     }
+    $('#dashboard span').textContent = t(account ? 'home.localDashboard' : 'home.dashboard');
     if (account) {
       const has = data.accountObservedAt;
       const stamp = t(data.accountState === 'stale' ? 'home.accountStale' : 'home.accountSnapshot', { date:data.accountLatestDate ?? '—' });
@@ -124,7 +125,7 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     } else {
       const stamp = t(filters.source === 'total' ? 'home.totalSnapshot' : 'home.snapshot', { time:clock.format(Date.parse(selectedReport.generatedAt)) });
       $('#snapshot').textContent = (data.activeDays ? stamp : t('home.empty')) + (selectedReport.partial ? ' · ' + t('footer.partial') : '');
-      $('#snapshot').title = '';
+      $('#snapshot').title = selectedReport.issues ? t('home.issueCounts', selectedReport.issues) : '';
     }
     drawChart();
   }
@@ -150,19 +151,21 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     months.hidden = trend;
     if (!trend) {
       let last;
-      const labels = [];
+      const marks = [];
       for (let i=0; i<26; i++) {
         const name = chartMonth.format(series[i*7].start);
-        if (name === last) continue;
+        if (name !== last) marks.push({ i, name });
         last = name;
+      }
+      const labels = marks.map(({ i, name }, index) => {
         const el = document.createElement('span');
         el.textContent = name;
-        el.style.gridColumn = (i+1) + ' / span ' + Math.min(3,26-i);
-        labels.push(el);
-      }
+        el.style.gridColumn = (i+1) + ' / span ' + Math.min(3,(marks[index+1]?.i ?? 26)-i);
+        return el;
+      });
       months.replaceChildren(...labels);
     }
-    const caption = trend ? t('home.peak', { value:compact.format(max) }) : t('home.activity');
+    const caption = trend ? (account && series.every(c=>c.tokens == null) ? t('home.accountNoBuckets') : t('home.peak', { value:compact.format(max) })) : t('home.activity');
     summary.textContent = caption;
     chart.className = 'chart ' + (trend ? 'trend' : 'heatmap');
     chart.setAttribute('aria-label', trend ? t('home.' + metric) : t('overview.heatmapTitle'));
@@ -240,7 +243,7 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     filters.metric = filters.metric === 'tokens' ? 'responses' : 'tokens';
     drawChart();
   };
-  $('#dashboard').onclick = openDashboard;
+  $('#dashboard').onclick = () => openDashboard(filters.source);
   return {
     sync(workspace, next, nextTotal = next) {
       const before = anchor(workspace);

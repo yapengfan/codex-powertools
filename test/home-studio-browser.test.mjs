@@ -127,6 +127,8 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   assert.equal(await report.locator('#account-calendar .account-cell').count(),7);
   await report.locator('[data-usage="total"]').click();
   await report.locator('#usage-report').waitFor({ state:'visible' });
+  await entry.click();
+  await home.waitFor();
   await home.locator('#source').selectOption('current');
   assert.equal(await home.locator('#project').inputValue(),'Atlas');
   await home.locator('button[data-days="30"]').click();

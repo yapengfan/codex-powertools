@@ -767,9 +767,11 @@ export async function stopWindowsSupervisor(runtimeRoot, timeoutMs = 6000, optio
   }
 
   const stillAlive = pids.some(pid => isAliveImpl(pid));
-  await rm(path.join(runtimeRoot, 'supervisor.pid'), { force: true }).catch(() => {});
-  await rm(path.join(runtimeRoot, 'supervisor.lock'), { force: true }).catch(() => {});
-  await rm(stopFile, { force: true }).catch(() => {});
+  if (!stillAlive) {
+    await rm(path.join(runtimeRoot, 'supervisor.pid'), { force: true }).catch(() => {});
+    await rm(path.join(runtimeRoot, 'supervisor.lock'), { force: true }).catch(() => {});
+    await rm(stopFile, { force: true }).catch(() => {});
+  }
   return !stillAlive;
 }
 
@@ -801,18 +803,17 @@ export async function registerWindowsAutostart({
   startScriptPath,
   nodePath,
   supervisorPath,
-  daemonArgs = []
+  daemonArgs = [],
+  removeLegacyTask = true
 }) {
   await mkdir(path.dirname(startScriptPath), { recursive: true });
   const scriptContent = buildWindowsStartScript({ nodePath, supervisorPath, daemonArgs });
   await writeFile(startScriptPath, encodeUtf8WithBom(scriptContent));
   const command = buildWindowsAutostartCommand(startScriptPath);
-  await runPowerShell(SET_RUN_ENTRY_SCRIPT, {
-    PT_RUN_NAME: name,
-    PT_RUN_CMD: command
-  });
-  // Best-effort cleanup of any legacy scheduled task from earlier builds.
-  await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide: true }).catch(() => {});
+  await setWindowsAutostartCommand(name, command);
+  const registered = await readWindowsAutostartSnapshot(name);
+  if (registered.command !== command) throw Error('开机自启注册表值验证失败');
+  if (removeLegacyTask) await removeLegacyWindowsAutostartTask(name);
   return { key: WIN32_RUN_REG_KEY, name, command };
 }
 
@@ -821,14 +822,59 @@ export async function unregisterWindowsAutostart(name = WIN32_AUTOSTART_NAME) {
   await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide: true }).catch(() => {});
 }
 
+export async function readWindowsAutostartSnapshot(name = WIN32_AUTOSTART_NAME) {
+  const stdout = await runPowerShell(QUERY_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
+  const command = String(stdout ?? '');
+  return { registered: command.length > 0, command };
+}
+
 export async function queryWindowsAutostart(name = WIN32_AUTOSTART_NAME) {
   try {
-    const stdout = await runPowerShell(QUERY_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
-    const command = stdout.trim();
-    return { registered: Boolean(command), command };
+    return await readWindowsAutostartSnapshot(name);
   } catch {
     return { registered: false, command: '' };
   }
+}
+
+async function setWindowsAutostartCommand(name, command) {
+  await runPowerShell(SET_RUN_ENTRY_SCRIPT, {
+    PT_RUN_NAME: name,
+    PT_RUN_CMD: command
+  });
+}
+
+export async function restoreWindowsAutostart(name = WIN32_AUTOSTART_NAME, previous = {}) {
+  const command = previous?.registered ? String(previous.command ?? '') : '';
+  if (previous?.registered && !command) throw Error('缺少原开机自启命令，无法安全恢复');
+  if (command) await setWindowsAutostartCommand(name, command);
+  else await runPowerShell(REMOVE_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
+  const restored = await readWindowsAutostartSnapshot(name);
+  if (restored.command !== command) throw Error('开机自启注册表值恢复校验失败');
+  return restored;
+}
+
+export async function removeLegacyWindowsAutostartTask(name = WIN32_AUTOSTART_NAME) {
+  await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide:true }).catch(() => {});
+}
+
+export async function startWindowsAutostartScript(options = {}) {
+  const {
+    startScriptPath,
+    runtimeRoot,
+    execFileImpl = execFileAsync,
+    readStateImpl = readWindowsSupervisorState,
+    delayImpl = delay
+  } = options;
+  if (!startScriptPath || !runtimeRoot) throw Error('缺少旧版启动脚本或运行目录');
+  await execFileImpl('powershell.exe', [
+    '-NoProfile','-NonInteractive','-NoLogo','-ExecutionPolicy','Bypass','-File',startScriptPath
+  ], { timeout:15000, maxBuffer:4 * 1024 * 1024, windowsHide:true });
+  for (let i = 0; i < 60; i++) {
+    const state = await readStateImpl(runtimeRoot);
+    if (state.running) return state;
+    await delayImpl(150);
+  }
+  return readStateImpl(runtimeRoot);
 }
 
 export async function startWindowsSupervisor({
@@ -844,12 +890,16 @@ export async function startWindowsSupervisor({
     stdio: 'ignore',
     windowsHide: true
   });
+  let spawnError;
+  child.once('error', error => { spawnError = error; });
   child.unref();
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
+    if (spawnError) throw Error('Windows 后台守护启动失败：' + spawnError.message);
     const state = await readWindowsSupervisorState(runtimeRoot);
     if (state.running) return state;
     await delay(150);
   }
+  if (spawnError) throw Error('Windows 后台守护启动失败：' + spawnError.message);
   return readWindowsSupervisorState(runtimeRoot);
 }

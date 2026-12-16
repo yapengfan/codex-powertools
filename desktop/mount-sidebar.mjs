@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { defaultHome } from './history.mjs';
 import { buildReport } from './report.mjs';
-import { readAccountUsage, createAccountUsageCache } from './account-usage.mjs';
+import { readAccountIdentity, readAccountUsage, createAccountUsageCache } from './account-usage.mjs';
 import { readBuildInfo } from './release-format.mjs';
 import { runOnCodexPages } from './cdp.mjs';
 import { installSidebar, mountEntry } from './renderer.mjs';
@@ -69,8 +69,16 @@ export async function createSidebarMounter(values = {}) {
   const currentCache = values.cache === false ? undefined : new Map();
   const home = values.home ?? defaultHome();
   const currentHome = values['preview-home'] ?? home;
+  const accountRead = values.readAccountUsage ?? readAccountUsage;
+  const identityRead = values.readAccountIdentity
+    ? () => values.readAccountIdentity({ home:currentHome })
+    : values.readAccountUsage ? undefined : () => readAccountIdentity({ home:currentHome });
   const account = !values.offline && !values['preview-home'] && (values.readAccountUsage || (values.watch && !values.buildReport))
-    ? createAccountUsageCache({ read:() => (values.readAccountUsage ?? readAccountUsage)({ home:currentHome }), now:() => nowFn().getTime() }) : null;
+    ? createAccountUsageCache({
+        read:({ onIdentity } = {}) => accountRead({ home:currentHome, onIdentity }),
+        readIdentity:identityRead,
+        now:() => nowFn().getTime()
+      }) : null;
   const cycles = values.watch && !values.offline ? createCycleRunner(currentHome, values.app) : null;
   const tickCycles = results => cycles?.tick(results.map(r => r.cycle));
   let report, currentReport;
@@ -80,7 +88,6 @@ export async function createSidebarMounter(values = {}) {
     if (report && nowFn().getTime() - Date.parse(report.generatedAt) < 30000) return;
     if (!refreshPromise) {
       refreshPromise = (async () => {
-        void account?.refresh();
         const homes = await resolveHomes(currentHome, home);
         const uniqueHomes = [...new Set(homes.map(dir => path.resolve(dir)))];
         const resolvedCurrent = path.resolve(currentHome);
@@ -105,10 +112,20 @@ export async function createSidebarMounter(values = {}) {
     await refreshPromise;
   }
   async function mountOnce(port = values.port) {
+    await account?.checkIdentity();
+    void account?.refresh();
     await ensureReports();
     const codexLocale = (await detectLocale(currentHome))
       ?? (path.resolve(currentHome) !== path.resolve(home) ? await detectLocale(home) : null);
-    const key = `${report.generatedAt}|${currentReport.generatedAt}`;
+    const accountSnapshot = account?.snapshot();
+    const displayReport = account ? { ...report, accountUsage:accountSnapshot } : report;
+    const displayCurrentReport = account
+      ? (currentReport === report ? displayReport : { ...currentReport, accountUsage:accountSnapshot })
+      : currentReport;
+    const accountKey = accountSnapshot
+      ? `${accountSnapshot.state}:${accountSnapshot.value?.observedAt ?? ''}:${accountSnapshot.value?.summary?.lifetimeTokens ?? ''}`
+      : '';
+    const key = `${report.generatedAt}|${currentReport.generatedAt}|${accountKey}`;
     if (lastMountedKey === key) {
       const probe = await runPages(port, probeSidebar, {
         instance,
@@ -131,8 +148,8 @@ export async function createSidebarMounter(values = {}) {
       powerSliderCss,
       messages: MESSAGES,
       codexLocale,
-      report,
-      ...(currentReport !== report ? { currentReport } : {}),
+      report:displayReport,
+      ...(displayCurrentReport !== displayReport ? { currentReport:displayCurrentReport } : {}),
       updates: values.updates?.snapshot(),
       build: buildInfo,
       cycleAvailable: Boolean(cycles),
@@ -147,7 +164,13 @@ export async function createSidebarMounter(values = {}) {
     lastMountedKey = key;
     return results;
   }
-  mountOnce.warmup = () => ensureReports().catch(() => {});
+  mountOnce.warmup = () => {
+    void (async () => {
+      await account?.checkIdentity();
+      void account?.refresh();
+      await ensureReports();
+    })().catch(() => {});
+  };
   return mountOnce;
 }
 

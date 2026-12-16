@@ -773,13 +773,13 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     studio ??= installHomeStudio({
       template:payload.homeTemplate, i18n, summarize:homeStudioData, glyph, previous:state?.studio,
       getQuota:() => withLiveQuota(currentReport).quota,
-      openDashboard() {
-        usage = 'current';
+      openDashboard(source) {
+        usage = source === 'total' ? 'total' : 'current';
         selectTab('overview');
         open();
       }
     });
-    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport);
+    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport, report);
   }
   const languageSelect = $('#language-preference');
   if (languageSelect) {

@@ -287,7 +287,7 @@ export function createAccountUsageCache({
     pending = (async () => {
       await checkIdentity();
       if (readIdentity && !identity) return;
-      if (value && now() < nextReadAt) return;
+      if (now() < nextReadAt) return;
 
       const requestGeneration = generation;
       const expectedIdentity = identity;

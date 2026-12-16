@@ -225,3 +225,22 @@ test('account cache clears on identity changes, sign-out and invalidated in-flig
   await pending;
   assert.deepEqual(pendingCache.snapshot(),{state:'unavailable',value:null});
 });
+
+
+test('usage retry backoff applies even without a snapshot and resets only for a different identity', async () => {
+  let now=1000, calls=0, identity='a', fail=true;
+  const cache=createAccountUsageCache({
+    now:()=>now, retryMs:60000, identityIntervalMs:10000,
+    readIdentity:async()=>identity,
+    read:async()=>{ calls++; if(fail) throw Error('offline'); return {accountIdentity:identity}; }
+  });
+  await cache.refresh();
+  assert.equal(calls,1);
+  assert.deepEqual(cache.snapshot(),{state:'unavailable',value:null});
+  now+=5000; await cache.refresh(); assert.equal(calls,1);
+  now+=54999; await cache.refresh(); assert.equal(calls,1);
+  now++; await cache.refresh(); assert.equal(calls,2);
+  identity='b'; fail=false; now+=10000;
+  await cache.refresh(); assert.equal(calls,3);
+  assert.equal(cache.snapshot().state,'live');
+});

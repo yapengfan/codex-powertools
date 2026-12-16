@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { resolveCodexEndpoint, runOnCodexPages } from './cdp.mjs';
-import { DEFAULT_APP_PATH, DEFAULT_CDP_PORT, listCodexProcesses, relaunchCodexProcess } from './daemon.mjs';
+import { DEFAULT_APP_PATH, DEFAULT_CDP_PORT, decideDaemonAction, listCodexProcesses, relaunchCodexProcess } from './daemon.mjs';
 import { installSidebar } from './renderer.mjs';
 import {
   WIN32_AUTOSTART_NAME,
@@ -20,6 +20,7 @@ import {
   discoverWindowsCodexTarget,
   queryWindowsAutostart,
   readWindowsAutostartSnapshot,
+  isWindowsDaemonReady,
   readWindowsSupervisorState,
   registerWindowsAutostart,
   removeLegacyWindowsAutostartTask,
@@ -188,6 +189,7 @@ export async function prepareInstall(root, source, { preservePrevious = false } 
       };
       if (await fileExists(boot)) bootStore(root).save(state);
       else writeJson(boot, state);
+      return active;
     } finally {
       await rm(temporary, { force:true }).catch(() => {});
       if (temporarySupervisor) await rm(temporarySupervisor, { force:true }).catch(() => {});
@@ -195,18 +197,41 @@ export async function prepareInstall(root, source, { preservePrevious = false } 
   };
 }
 
-async function handleRunningPlainInstance(target, port, relaunch) {
+export async function handleRunningPlainInstance(target, port, relaunch, {
+  platform = process.platform,
+  listProcesses = listCodexProcesses,
+  relaunchProcess = relaunchCodexProcess,
+  log = console.log
+} = {}) {
   try {
-    const processes = await listCodexProcesses(target);
-    const plain = processes.find(proc => !proc.hasCdp);
+    const processes = await listProcesses(target);
+    let plain;
+    if (platform === 'win32') {
+      // Explicit setup may restart an older window, but must use the same
+      // visibility and port-conflict rules as the automatic daemon.
+      const decision = decideDaemonAction(processes, {
+        ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0
+      }, {
+        requireVisible: true,
+        fixedPort: String(port) !== '0' ? String(port) : undefined,
+        maxFreshSeconds: Infinity
+      });
+      if (decision.action === 'relaunch') plain = processes.find(p => p.pid === decision.pid);
+      else if (processes.length && decision.action !== 'attach') {
+        log('未找到唯一可安全重启的可见 Codex 窗口，已跳过本次重启。');
+        return true;
+      }
+    } else {
+      plain = processes.find(proc => !proc.hasCdp);
+    }
     if (plain) {
       if (relaunch) {
-        const ok = await relaunchCodexProcess(plain.pid, target, port);
-        console.log(ok
+        const ok = await relaunchProcess(plain.pid, target, port);
+        log(ok
           ? '已优雅重启当前 Codex 并自动启用调试端口，面板将自动挂载。'
           : '等待当前 Codex 退出超时，请手动退出并重新打开 Codex。');
       } else {
-        console.log('提示：当前已打开的 Codex 尚未启用调试端口。退出并重新打开 Codex 即会自动生效，或运行 npm run setup -- --relaunch 立即重启生效。');
+        log('提示：当前已打开的 Codex 尚未启用调试端口。退出并重新打开 Codex 即会自动生效，或运行 npm run setup -- --relaunch 立即重启生效。');
       }
       return true;
     }
@@ -331,10 +356,11 @@ export async function runWindowsInstallTransaction({
   }
 
   try {
-    await activate();
+    const expectedRelease = await activate();
+    if (typeof expectedRelease !== 'string' || !expectedRelease) throw Error('缺少新版本标识');
     await registerAutostart();
-    const state = await startSupervisor();
-    if (!state?.running) throw Error('Windows 后台守护启动未生效');
+    const state = await startSupervisor(expectedRelease);
+    if (!isWindowsDaemonReady(state, expectedRelease)) throw Error('Windows 目标版本后台守护未报告就绪');
     await removeLegacyTask(autostartName);
     return state;
   } catch (installError) {
@@ -370,8 +396,14 @@ export async function runWindowsInstallTransaction({
         rollbackErrors.push('旧版运行文件未完整恢复，未尝试启动旧守护');
       } else {
         try {
-          const restored = await launchPrevious(startScriptPath, runtimeRoot);
-          if (!restored?.running) throw Error('旧版守护未恢复运行');
+          const oldBoot = snapshot.get(path.join(runtimeRoot, 'boot.json'));
+          const expectedRelease = oldBoot ? JSON.parse(oldBoot.toString('utf8')).active : null;
+          // Always attempt to restart the restored service. Legacy launchers
+          // without the readiness protocol cannot be reported as verified.
+          const restored = await launchPrevious(startScriptPath, runtimeRoot, expectedRelease);
+          if (!isWindowsDaemonReady(restored, expectedRelease)) {
+            throw Error('旧版文件已恢复，但旧版守护未报告可验证的版本就绪状态');
+          }
         } catch (error) {
           rollbackErrors.push('重新启动旧版失败：' + error.message);
         }
@@ -425,13 +457,16 @@ async function installWindowsAgent(values, port, homePath) {
         daemonArgs,
         removeLegacyTask: false
       }),
-      startSupervisor: () => startWindowsSupervisor({
+      startSupervisor: expectedRelease => startWindowsSupervisor({
         nodePath,
         supervisorPath,
         daemonArgs,
-        runtimeRoot
+        runtimeRoot,
+        expectedRelease
       }),
-      launchPrevious: () => startWindowsAutostartScript({ startScriptPath, runtimeRoot }),
+      launchPrevious: (_script, _root, expectedRelease) => startWindowsAutostartScript({
+        startScriptPath, runtimeRoot, expectedRelease
+      }),
       removeLegacyTask: removeLegacyWindowsAutostartTask
     });
   } catch (error) {

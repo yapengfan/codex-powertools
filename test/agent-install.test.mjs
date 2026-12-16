@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareInstall, runWindowsInstallTransaction } from '../desktop/agent.mjs';
-import { startWindowsAutostartScript } from '../desktop/win32.mjs';
+import { startWindowsAutostartScript, readWindowsSupervisorState, waitForWindowsDaemonReady } from '../desktop/win32.mjs';
 
 const makeRoot = () => mkdtemp(path.join(tmpdir(), 'codex-install-rollback-'));
+const ready = release => ({running:true, ready:true, readyRelease:release, supervisorAlive:true, childAlive:true, startedAt:100});
 
 test('prepareInstall retains the active release as the previous Windows version', async t => {
   const runtimeRoot = await makeRoot();
@@ -58,25 +59,28 @@ test('Windows install transaction restores files, exact startup command and runn
         activate:async()=>{
           for (const file of oldFiles.keys()) await writeFile(file, 'new-version-content');
           if (failureStage === 'activate') throw Error('activation failure');
+          return 'new-version';
         },
         registerAutostart:async()=>{
           autostart = { registered:true, command:'powershell.exe -File new-start-agent.ps1 --port 9444' };
           if (failureStage === 'register') throw Error('autostart registration failure');
         },
-        startSupervisor:async()=>{
-          if (failureStage === 'start') return { running:false };
+        startSupervisor:async expected=>{
+          assert.equal(expected,'new-version');
+          if (failureStage === 'start') return { running:true, supervisorAlive:true, childAlive:false };
           running = true;
-          return { running:true };
+          return ready(expected);
         },
         stopSupervisor:async()=>{ running = false; return true; },
         readSupervisorState:async()=>({ running:true }),
         readAutostart:async()=>({...autostart}),
         restoreAutostart:async(_name, previous)=>{ autostart = {...previous}; },
-        launchPrevious:async()=> {
+        launchPrevious:async(_script,_root,expected)=> {
+          assert.equal(expected,'old-version');
           oldLaunches++;
           assert.equal(await readFile(startScriptPath, 'utf8'), 'old-start-script-with-original-node-and-args');
           running = true;
-          return { running:true };
+          return ready(expected);
         },
         removeLegacyTask:async()=>{ legacyTaskRemoved = true; }
       }), /安装失败，已恢复上一版本/);
@@ -107,6 +111,7 @@ test('Windows install transaction removes partial first-install files when start
     activate:async()=>{
       await writeFile(path.join(runtimeRoot, 'launcher.mjs'), 'new-launcher');
       await writeFile(startScriptPath, 'new-start-script');
+      return 'new-version';
     },
     registerAutostart:async()=>{ autostart = { registered:true, command:'new-command' }; },
     startSupervisor:async()=>({ running:false }),
@@ -156,12 +161,16 @@ test('rollback launch executes the restored startup script and verifies the supe
       command=file; args=argv;
       assert.equal(options.windowsHide,true);
     },
-    readStateImpl:async()=>({running:++reads>=2}),
+    expectedRelease:'old-version',
+    clearReadyImpl:async()=>{},
+    now:()=>100,
+    readStateImpl:async()=>++reads>=2 ? ready('old-version') : {running:true,supervisorAlive:true,childAlive:false},
     delayImpl:async()=>{}
   });
   assert.equal(command,'powershell.exe');
   assert.deepEqual(args.slice(-2),['-File','C:\\old start-agent.ps1']);
-  assert.equal(state.running,true);
+  assert.equal(state.ready,true);
+  assert.equal(reads,2);
 });
 
 test('rollback reports incomplete and does not replace runtime files if the new supervisor cannot stop', async t => {
@@ -175,7 +184,7 @@ test('rollback reports incomplete and does not replace runtime files if the new 
   await assert.rejects(runWindowsInstallTransaction({
     runtimeRoot,
     startScriptPath:path.join(runtimeRoot, 'start-agent.ps1'),
-    activate:async()=>{ await writeFile(launcherPath, 'new-launcher'); },
+    activate:async()=>{ await writeFile(launcherPath, 'new-launcher'); return 'new-version'; },
     registerAutostart:async()=>{ autostart={registered:true,command:'new-command'}; },
     startSupervisor:async()=>({running:false}),
     stopSupervisor:async()=>++stopCalls===1,
@@ -188,4 +197,80 @@ test('rollback reports incomplete and does not replace runtime files if the new 
   assert.equal(await readFile(launcherPath,'utf8'),'new-launcher');
   assert.deepEqual(autostart,{registered:true,command:'old-command'});
   assert.equal(launchedPrevious,false);
+});
+
+
+test('readiness requires a live child, matching PID, release and launch epoch', async t => {
+  const root=await makeRoot();
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const put=(name,value)=>writeFile(path.join(root,name),JSON.stringify(value));
+  const read=()=>readWindowsSupervisorState(root,{isAlive:pid=>[10,20].includes(pid)});
+  await put('boot.json',{active:'new-version'});
+  await put('supervisor.pid',{supervisorPid:10,childPid:null,startedAt:100});
+  assert.equal((await read()).running,true);
+  assert.equal((await read()).ready,false);
+  await put('supervisor.pid',{supervisorPid:10,childPid:20,startedAt:100});
+  for (const marker of [
+    {pid:21,release:'new-version',readyAt:101,phase:'waiting'},
+    {pid:20,release:'old-version',readyAt:101,phase:'waiting'},
+    {pid:20,release:'new-version',readyAt:99,phase:'waiting'},
+    {pid:20,release:'new-version',readyAt:101,phase:'invalid'}
+  ]) {
+    await put('daemon-ready.json',marker);
+    assert.equal((await read()).ready,false);
+  }
+  await put('daemon-ready.json',{pid:20,release:'new-version',readyAt:101,phase:'waiting'});
+  assert.equal((await read()).ready,true);
+  const deadChild=await readWindowsSupervisorState(root,{isAlive:pid=>pid===10});
+  assert.equal(deadChild.running,true);
+  assert.equal(deadChild.ready,false);
+  await put('boot.json',{active:'old-version'});
+  assert.equal((await read()).ready,false);
+});
+
+test('wait for readiness rejects supervisor-only, wrong release and stale launch', async () => {
+  const statuses=[
+    {running:true,supervisorAlive:true,childAlive:false},
+    {...ready('old-version'),supervisorPid:10},
+    {...ready('new-version'),supervisorPid:10,startedAt:99},
+    {...ready('new-version'),supervisorPid:11},
+    {...ready('new-version'),supervisorPid:10}
+  ];
+  let reads=0;
+  const state=await waitForWindowsDaemonReady('unused',{
+    expectedRelease:'new-version',startedAfter:100,supervisorPid:10,
+    readStateImpl:async()=>statuses[reads++],delayImpl:async()=>{},attempts:5
+  });
+  assert.equal(reads,5);
+  assert.equal(state.ready,true);
+  const wrong=await waitForWindowsDaemonReady('unused',{
+    expectedRelease:'new-version',readStateImpl:async()=>ready('old-version'),
+    delayImpl:async()=>{},attempts:1
+  });
+  assert.equal(wrong.ready,false);
+});
+
+test('rollback never claims success for a restored legacy supervisor without a ready worker', async t => {
+  const root=await makeRoot();
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const boot=path.join(root,'boot.json');
+  await writeFile(boot,JSON.stringify({active:'old-version'}));
+  let restored=false;
+  await assert.rejects(runWindowsInstallTransaction({
+    runtimeRoot:root,startScriptPath:path.join(root,'start-agent.ps1'),
+    activate:async()=>{await writeFile(boot,JSON.stringify({active:'new-version'})); return 'new-version';},
+    registerAutostart:async()=>{},
+    startSupervisor:async()=>ready('old-version'),
+    stopSupervisor:async()=>true,
+    readSupervisorState:async()=>({running:true}),
+    readAutostart:async()=>({registered:false,command:''}),
+    restoreAutostart:async()=>{},
+    launchPrevious:async(_script,_root,expected)=>{
+      assert.equal(expected,'old-version');
+      restored=true;
+      return {running:true,supervisorAlive:true,childAlive:true,ready:false};
+    }
+  }),/旧版文件已恢复，但旧版守护未报告可验证的版本就绪状态/);
+  assert.equal(restored,true);
+  assert.equal(JSON.parse(await readFile(boot,'utf8')).active,'old-version');
 });

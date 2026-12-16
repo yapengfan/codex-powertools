@@ -93,10 +93,11 @@ async function stop(child) {
   await waitExit(child, 1000);
 }
 
-export async function readAccountUsage({ timeoutMs = 25000, launch = launchSpec() } = {}) {
+export async function readAccountUsage({ timeoutMs = 25000, launch = launchSpec(), home } = {}) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw Error('Invalid timeout');
   const child = spawn(launch.command, launch.args, {
-    windowsHide:true, stdio:['pipe','pipe','ignore']
+    windowsHide:true, stdio:['pipe','pipe','ignore'],
+    env: home ? { ...process.env, CODEX_HOME:home } : process.env
   });
   const reader = createInterface({ input:child.stdout, crlfDelay:Infinity });
   const pending = new Map();
@@ -143,4 +144,32 @@ export async function readAccountUsage({ timeoutMs = 25000, launch = launchSpec(
     reader.close();
     await stop(child);
   }
+}
+
+/** Memory-only cache; local reports never wait for network or CLI failures. */
+export function createAccountUsageCache({ read = readAccountUsage, now = Date.now,
+  intervalMs = 300000, retryMs = 60000, maxAgeMs = 600000 } = {}) {
+  let value = null, state = 'loading', lastSuccess = 0, next = -Infinity, pending;
+  function refresh() {
+    if (pending) return pending;
+    if (now() < next) return Promise.resolve();
+    pending = Promise.resolve().then(read).then(result => {
+      value = result;
+      state = 'live';
+      lastSuccess = now();
+      next = lastSuccess + intervalMs;
+    }, () => {
+      state = value ? 'stale' : 'unavailable';
+      next = now() + retryMs;
+    }).finally(() => { pending = undefined; });
+    return pending;
+  }
+  function snapshot() {
+    if (value && now() - lastSuccess >= maxAgeMs) {
+      value = null;
+      state = 'unavailable';
+    }
+    return { state, value };
+  }
+  return { refresh, snapshot };
 }

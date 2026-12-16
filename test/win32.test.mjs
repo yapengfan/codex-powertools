@@ -154,6 +154,7 @@ test('buildWindowsStartScript and buildWindowsAutostartCommand safely escape Uni
     supervisorPath: "C:\\Users\\O'Brien\\AppData\\Local\\Codex Powertools\\supervisor.mjs",
     daemonArgs: ['--port', '0', '--home', 'C:\\Users\\高阳\\.codex']
   });
+  assert.match(script, /Get-Content -Encoding UTF8 .*boot\.json/);
   assert.match(script, /Start-Process -FilePath \$nodePath -ArgumentList \$argLine -WindowStyle Hidden/);
   assert.match(script, /O''Brien/);
   assert.match(script, /--port 0 --home C:\\Users\\高阳\\\.codex/);
@@ -493,4 +494,25 @@ test('findWindowsCodexProcesses recognizes quoted --remote-debugging-port argume
   assert.equal(procs.length, 1);
   assert.equal(procs[0].hasCdp, true);
   assert.equal(procs[0].cdpPort, '0');
+});
+
+
+test('stopWindowsSupervisor retains pid, lock and stop markers when a runtime process will not exit', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'codex-stop-supervisor-stuck-'));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  await writeFile(path.join(root, 'supervisor.pid'), JSON.stringify({ supervisorPid:41001, childPid:null }));
+  await writeFile(path.join(root, 'supervisor.lock'), JSON.stringify({ supervisorPid:41001 }));
+  const alive = new Set([41001]);
+
+  const ok = await stopWindowsSupervisor(root, 20, {
+    findRuntimePidsImpl:async()=>[41001],
+    isAliveImpl:pid=>alive.has(pid),
+    delayImpl:async()=>new Promise(resolve=>setTimeout(resolve,2)),
+    execFileImpl:async()=>{}
+  });
+
+  assert.equal(ok,false);
+  assert.equal(JSON.parse(await readFile(path.join(root, 'supervisor.pid'),'utf8')).supervisorPid,41001);
+  assert.equal(JSON.parse(await readFile(path.join(root, 'supervisor.lock'),'utf8')).supervisorPid,41001);
+  assert.ok((await readFile(path.join(root, 'stop.signal'),'utf8')).length>0);
 });

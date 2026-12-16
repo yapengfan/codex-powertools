@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildLaunchAgentPlist, resolveStableNodePath } from '../desktop/agent.mjs';
+import { buildLaunchAgentPlist, handleRunningPlainInstance, resolveStableNodePath } from '../desktop/agent.mjs';
 import { readActivePort, readActivePorts, resolveCodexEndpoint } from '../desktop/cdp.mjs';
 import { decideDaemonAction, findCodexProcesses, parseEtimeSeconds, pruneTrackedPids } from '../desktop/daemon.mjs';
 
@@ -93,28 +93,29 @@ test('buildLaunchAgentPlist emits valid escaped LaunchAgent XML', () => {
 });
 
 test('readActivePort prefers Codex DevToolsActivePort and falls back to ChatGPT', async t => {
+  const macOS = { platform: 'darwin' };
   const home = await mkdtemp(path.join(tmpdir(), 'codex-cdp-port-'));
   t.after(() => rm(home, { recursive: true, force: true }));
 
-  assert.equal(await readActivePort(home), undefined);
+  assert.equal(await readActivePort(home, macOS), undefined);
 
   const chatgptDir = path.join(home, 'Library/Application Support/ChatGPT');
   await mkdir(chatgptDir, { recursive: true });
   await writeFile(path.join(chatgptDir, 'DevToolsActivePort'), '54321\n/devtools/browser/abc\n');
-  assert.equal(await readActivePort(home), '54321');
+  assert.equal(await readActivePort(home, macOS), '54321');
 
   const codexDir = path.join(home, 'Library/Application Support/Codex');
   await mkdir(codexDir, { recursive: true });
   await writeFile(path.join(codexDir, 'DevToolsActivePort'), '61234\n/devtools/browser/def\n');
-  assert.equal(await readActivePort(home), '61234');
-  assert.deepEqual(await readActivePorts(home), ['61234', '54321']);
+  assert.equal(await readActivePort(home, macOS), '61234');
+  assert.deepEqual(await readActivePorts(home, macOS), ['61234', '54321']);
 
   // Newer ChatGPT port file takes precedence over an older stale Codex port file.
   const older = new Date('2026-11-01T00:00:00Z');
   const newer = new Date('2026-12-01T00:00:00Z');
   await utimes(path.join(codexDir, 'DevToolsActivePort'), older, older);
   await utimes(path.join(chatgptDir, 'DevToolsActivePort'), newer, newer);
-  assert.deepEqual(await readActivePorts(home), ['54321', '61234']);
+  assert.deepEqual(await readActivePorts(home, macOS), ['54321', '61234']);
 });
 
 test('resolveCodexEndpoint falls back past stale ports and ignores incomplete targets', async t => {
@@ -134,6 +135,7 @@ test('resolveCodexEndpoint falls back past stale ports and ignores incomplete ta
   const tried = [];
   const resolved = await resolveCodexEndpoint(undefined, {
     homeDir: home,
+    platform: 'darwin',
     fetchImpl: async url => {
       tried.push(url);
       if (url.includes(':61111/')) throw Error('ECONNREFUSED');
@@ -170,7 +172,9 @@ test('resolveStableNodePath prefers Homebrew symlink and unwraps ephemeral multi
   };
 
   assert.equal(
-    await resolveStableNodePath('/opt/homebrew/Cellar/node/22.15.0/bin/node', { realpathImpl }),
+    await resolveStableNodePath('/opt/homebrew/Cellar/node/22.15.0/bin/node', {
+      realpathImpl, stableCandidates: ['/opt/homebrew/bin/node', '/usr/local/bin/node']
+    }),
     '/opt/homebrew/bin/node'
   );
   assert.equal(
@@ -191,4 +195,85 @@ test('pruneTrackedPids drops exited PIDs while keeping active ones', () => {
   pruneTrackedPids(state, [{ pid: 202 }]);
   assert.deepEqual([...state.ignoredPids], [202]);
   assert.deepEqual([...state.handledPids], [202]);
+});
+
+test('Windows prefers a visible fixed-port client and never restarts a conflicting window', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set() };
+  const opts = { fixedPort: '9333' };
+  const hidden = { pid: 1, hasWindow: false, hasCdp: true, cdpPort: '9333' };
+  const visible = { pid: 2, hasWindow: true, hasCdp: false, elapsedSeconds: 2 };
+  assert.deepEqual(decideDaemonAction([hidden, visible], state, opts),
+    { action: 'wait_restart', pid: 2, reason: 'conflict' });
+  assert.equal(decideDaemonAction([{ ...visible, hasCdp:true, cdpPort:'9222' }], state, opts).reason, 'conflict');
+  const current = { ...visible, hasCdp:true, cdpPort:'9333' };
+  assert.equal(decideDaemonAction([hidden, current], state, opts).reason, 'conflict');
+  assert.deepEqual(decideDaemonAction([{ ...hidden, cdpPort:'9222' }, current], state, opts),
+    { action: 'attach', pid: 2, port: '9333' });
+});
+
+
+test('Windows waits when every matching process is hidden or has unknown window state', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0 };
+  const options = { requireVisible: true, fixedPort: '9333', now: 50000 };
+  const hidden9333 = { pid: 9333, hasWindow: false, hasCdp: true, cdpPort: '9333', elapsedSeconds: 2 };
+  const hiddenOther = { pid: 9444, hasWindow: false, hasCdp: false, elapsedSeconds: 2 };
+  const unknown9333 = { ...hidden9333, pid: 9555, hasWindow: undefined };
+
+  assert.deepEqual(decideDaemonAction([hidden9333, hiddenOther], state, options),
+    { action: 'wait_visible' });
+  assert.deepEqual(decideDaemonAction([unknown9333, hiddenOther], state, options),
+    { action: 'wait_visible' });
+  assert.deepEqual(decideDaemonAction([hidden9333], state, options),
+    { action: 'wait_visible' });
+});
+
+test('Windows selects only a unique visible target and keeps hidden instances out of CDP selection', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0 };
+  const options = { requireVisible: true, fixedPort: '9333', now: 50000 };
+  const hidden = { pid: 1, hasWindow: false, hasCdp: true, cdpPort: '9222', elapsedSeconds: 2 };
+  const visible = { pid: 2, hasWindow: true, hasCdp: true, cdpPort: '9333', elapsedSeconds: 2 };
+  const plainVisible = { pid: 3, hasWindow: true, hasCdp: false, elapsedSeconds: 2 };
+
+  assert.deepEqual(decideDaemonAction([hidden, visible], state, options),
+    { action: 'attach', pid: 2, port: '9333' });
+  assert.deepEqual(decideDaemonAction([hidden, plainVisible], state, options),
+    { action: 'relaunch', pid: 3 });
+  assert.deepEqual(decideDaemonAction([plainVisible, { ...plainVisible, pid: 4 }], state, options),
+    { action: 'wait_visible', reason: 'ambiguous' });
+});
+
+test('setup --relaunch uses Windows visibility and port conflict rules', async () => {
+  const hidden = { pid:1, hasWindow:false, hasCdp:false, elapsedSeconds:600 };
+  const visible = { pid:2, hasWindow:true, hasCdp:false, elapsedSeconds:600 };
+  const unknown = { ...hidden, pid:3, hasWindow:undefined };
+  const hiddenCdp = { ...hidden, pid:4, hasCdp:true, cdpPort:'9333' };
+  const visibleCdp = { ...visible, pid:5, hasCdp:true, cdpPort:'9333' };
+  for (const [processes, expected] of [
+    [[hidden, unknown], []],
+    [[hidden, visible], [2]],
+    [[visible, { ...visible, pid:6 }], []],
+    [[hiddenCdp, visible], []],
+    [[visibleCdp, visible], []],
+    [[hidden, visibleCdp], []]
+  ]) {
+    const restarted = [];
+    await handleRunningPlainInstance({}, '9333', true, {
+      platform:'win32', listProcesses:async()=>processes,
+      relaunchProcess:async pid=>{ restarted.push(pid); return true; },
+      log:()=>{}
+    });
+    assert.deepEqual(restarted, expected);
+  }
+});
+
+test('setup preserves macOS selection and does not restart without explicit request', async () => {
+  const restarted = [];
+  const options = {
+    platform:'darwin', listProcesses:async()=>[{pid:1,hasCdp:false}],
+    relaunchProcess:async pid=>{ restarted.push(pid); return true; }, log:()=>{}
+  };
+  await handleRunningPlainInstance('/Applications/ChatGPT.app','0',false,options);
+  assert.deepEqual(restarted,[]);
+  await handleRunningPlainInstance('/Applications/ChatGPT.app','0',true,options);
+  assert.deepEqual(restarted,[1]);
 });

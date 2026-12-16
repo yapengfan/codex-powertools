@@ -1,0 +1,164 @@
+<style>
+:host {
+  display:block; width:min(100%,640px); min-width:0; margin:12px auto 16px!important; flex-shrink:0;
+  color-scheme:inherit; container-type:inline-size; isolation:isolate;
+  -webkit-app-region:no-drag; text-align:start; font-family:inherit;
+  --base:var(--color-token-main-surface-primary,light-dark(#fff,#1e1e1f));
+  --ink:var(--color-token-text-primary,light-dark(#232528,#f2f2f3));
+  --muted:var(--color-token-text-secondary,light-dark(#62666d,#adaeb5));
+  --line:color-mix(in srgb,var(--ink) 11%,var(--base));
+  --soft:color-mix(in srgb,var(--ink) 4.5%,var(--base));
+  --accent:light-dark(#2568c9,#78b2ff);
+  --idle:color-mix(in srgb,var(--ink) 8%,var(--base));
+}
+:host-context(.dark),:host-context([data-theme="dark"]) { color-scheme:dark }
+:host-context(.light),:host-context([data-theme="light"]) { color-scheme:light }
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+.panel {
+  padding:14px 16px 10px; border:1px solid var(--line); border-radius:16px;
+  background:linear-gradient(165deg,color-mix(in srgb,var(--accent) 5%,transparent),transparent 42%),
+    color-mix(in srgb,var(--ink) 3%,var(--base)); color:var(--ink); box-shadow:0 8px 24px #0001;
+  max-height:max(155px,calc(100dvh - 265px)); overflow:auto; scrollbar-width:thin;
+  font-size:12px; line-height:1.4; font-variant-numeric:tabular-nums;
+}
+button,select { font:inherit; color:inherit; cursor:pointer; border:none; padding:0; background:none }
+button:focus-visible,select:focus-visible,[tabindex]:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+svg { width:14px; height:14px; flex:none }
+.filters,.segment,button,.project,.row,.legend,footer,.chart-head { display:flex; align-items:center }
+.filters,.row,footer,.chart-head { justify-content:space-between; gap:8px }
+.filters { flex-wrap:wrap }
+.segment { padding:3px; gap:2px; border-radius:10px; background:var(--soft) }
+.segment button { height:25px; padding:0 10px; color:var(--muted); border-radius:7px; gap:5px; white-space:nowrap }
+.segment button:hover { color:var(--ink) }
+.segment button[aria-pressed="true"] {
+  background:var(--base); color:var(--ink);
+  box-shadow:0 1px 3px #0002; font-weight:550
+}
+:host-context(.dark) .segment button[aria-pressed="true"] { background:color-mix(in srgb,var(--ink) 13%,var(--base)) }
+.project { position:relative; margin-left:auto; width:clamp(112px,27%,168px); min-width:0 }
+.project svg { position:absolute; pointer-events:none; color:var(--muted); left:10px }
+.project::after { content:""; position:absolute; right:12px; top:11px; width:6px; height:6px;
+  border:solid var(--muted); border-width:0 1.4px 1.4px 0; transform:rotate(45deg); pointer-events:none }
+select { width:100%; height:31px; appearance:none; padding:0 28px 0 31px; border-radius:9px;
+  border:1px solid var(--line); text-overflow:ellipsis }
+select:hover { background:var(--soft) }
+.source { width:clamp(96px,22%,130px); min-width:0; flex:none }
+.source select { appearance:auto; padding:0 7px }
+.cell[data-unknown],.bar[data-unknown] { outline:1px dashed var(--line); outline-offset:-1px }
+.cell[data-unknown] { background:transparent }
+.month-labels { display:grid; grid-template-columns:repeat(26,minmax(0,1fr)); gap:3px; font-size:9px; color:var(--muted); min-height:12px; margin:0 0 3px; white-space:nowrap; overflow:hidden }
+.month-labels span { overflow:hidden }
+.stats,.quotas { display:grid; gap:6px; grid-template-columns:repeat(3,minmax(0,1fr)) }
+.stats { margin:12px 0 10px }
+.stat { padding:8px 12px; border-radius:9px; background:var(--soft) }
+.stat span,.chart-head,footer,time,.axis { color:var(--muted); font-size:11px }
+.stat strong { display:block; font-size:17px; font-weight:600; line-height:23px;
+  text-overflow:ellipsis; overflow:hidden; white-space:nowrap; letter-spacing:-.025em }
+.stat [data-stat="topModel"] { font-size:14px; letter-spacing:normal }
+.chart-head { min-height:24px; margin-bottom:4px }
+#summary { color:var(--ink); font-size:12px; font-weight:500; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.legend { gap:4px; flex:none }
+.legend i { width:10px; height:10px; border-radius:2px }
+.chart { display:grid; gap:3px; height:clamp(75px,18cqi,110px); grid-auto-flow:column }
+.chart.pending { border-radius:6px; background:var(--soft) }
+.filters :disabled { opacity:.65; cursor:default }
+.heatmap { grid-template:repeat(7,1fr) / repeat(26,minmax(0,1fr)) }
+.cell { border-radius:3px }
+[data-level="0"] { background:var(--idle) }
+[data-level="1"] { background:color-mix(in srgb,var(--accent) 24%,var(--idle)) }
+[data-level="2"] { background:color-mix(in srgb,var(--accent) 46%,var(--idle)) }
+[data-level="3"] { background:color-mix(in srgb,var(--accent) 72%,var(--idle)) }
+[data-level="4"] { background:var(--accent) }
+.cell:hover,.bar:hover { outline:1px solid var(--muted); outline-offset:1px }
+.trend { grid-auto-columns:1fr; align-items:end; border-bottom:1px solid var(--line);
+  background:repeating-linear-gradient(to top,transparent 0 calc(33.333% - 1px),var(--line) calc(33.333% - 1px) 33.333%) }
+.bar { margin:auto auto 0; width:min(100%,34px); border-radius:4px 4px 0 0;
+  background:color-mix(in srgb,var(--accent) 83%,var(--base)); min-height:2px }
+.bar[data-empty] { background:var(--line) }
+.axis { margin-top:4px }
+#metric { font-size:11px; color:var(--accent); gap:5px; flex:none }
+.quotas { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; margin:14px 0 10px }
+.quotas b { font-weight:550 }
+.track { background:var(--idle); height:4px; border-radius:4px; margin:6px 0 }
+.track i { display:block; height:100%; border-radius:inherit; background:var(--accent) }
+[data-expired] { color:var(--muted) }
+[data-expired] i { background:var(--muted) }
+footer { border-top:1px solid var(--line); padding-top:8px; flex-wrap:wrap }
+#dashboard { gap:4px; font-size:12px; color:var(--ink); border-radius:5px; padding:2px 0 2px 6px }
+#dashboard:hover,#metric:hover { color:var(--accent); text-decoration:underline }
+@media (min-height:900px) {
+  .stat { padding:13px 12px; box-shadow:inset 0 0 0 1px var(--line) }
+  .stat strong { margin-top:4px; font-size:18px }
+  .chart { height:clamp(95px,24cqi,150px) }
+}
+@media (max-height:730px) {
+  .panel { padding:10px 12px 6px }
+  .stat { padding:5px 10px }
+  .stats { margin:8px 0 4px }
+  .chart-head { min-height:20px }
+  .chart { height:70px; gap:2px }
+  .quotas { margin:8px 0 6px }
+  footer { padding-top:5px }
+}
+@container (max-width:480px) {
+  .panel { padding:10px }
+  .project { width:100%; order:3 }
+  .segment button { padding:0 7px }
+  .chart { gap:2px }
+  .stat { padding:7px }
+  .quotas { gap:12px }
+  .quotas .row { flex-wrap:wrap; gap:2px }
+}
+@container (max-width:345px) {
+  .stats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .segment svg { display:none }
+  .quotas { grid-template-columns:1fr }
+}
+</style>
+<section class="panel" data-i18n-aria="settings.homeStudio.title">
+  <div class="filters">
+    <div class="segment" role="group" data-i18n-aria="nav.aria">
+      <button type="button" data-view="overview"><span data-i18n="nav.overview"></span></button>
+      <button type="button" data-view="trend"><span data-i18n="home.trend"></span></button>
+    </div>
+    <label class="source"><select id="source" data-i18n-aria="home.sourceAria">
+      <option value="current" data-i18n="home.sourceCurrent"></option>
+      <option value="total" data-i18n="home.sourceTotal"></option>
+      <option value="account" data-i18n="home.sourceAccount"></option>
+    </select></label>
+    <label class="project"><select id="project" data-i18n-aria="home.projectFilter"></select></label>
+    <div class="segment" role="group" data-i18n-aria="overview.periodAria">
+      <button type="button" data-days="0" data-i18n="home.all"></button>
+      <button type="button" data-days="30" data-i18n="home.last30"></button>
+      <button type="button" data-days="7" data-i18n="home.last7"></button>
+    </div>
+  </div>
+  <div class="stats" aria-live="polite"></div>
+  <div class="chart-head">
+    <span id="summary"></span>
+    <div class="legend" data-i18n-aria="overview.scaleAria">
+      <span data-i18n="overview.scaleLess"></span>
+      <i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i>
+      <span data-i18n="overview.scaleMore"></span>
+    </div>
+    <button type="button" id="metric"><span></span></button>
+  </div>
+  <div class="month-labels" aria-hidden="true"></div>
+  <div class="chart" role="group"></div>
+  <div class="row axis"><span></span><span></span></div>
+  <div class="quotas" data-i18n-aria="overview.quotaSnapshotTitle">
+    <div data-window="300">
+      <div class="row"><span data-i18n="quota.window5h"></span><b></b></div>
+      <div class="track"><i></i></div><time></time>
+    </div>
+    <div data-window="10080">
+      <div class="row"><span data-i18n="quota.windowWeekly"></span><b></b></div>
+      <div class="track"><i></i></div><time></time>
+    </div>
+  </div>
+  <footer>
+    <span id="snapshot"></span>
+    <button type="button" id="dashboard"><span data-i18n="home.dashboard"></span></button>
+  </footer>
+</section>

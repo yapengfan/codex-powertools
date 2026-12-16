@@ -3,8 +3,12 @@ const minute = 60_000;
 const counts = () => ({ tokens: 0, responses: 0, input: 0, output: 0, cached: 0 });
 const rangeCounts = () => ({ totals:counts(), models:new Map(), projects:new Map() });
 const ranked = map => [...map].sort((a,b) => b[1].tokens - a[1].tokens);
-const rankedProjects = map => ranked(map).map(([name, { modelTokens, ...stats }]) =>
-  [name, { ...stats, modelTokens:[...modelTokens] }]);
+const rankedProjects = map => ranked(map).map(([name, { modelTokens, home, ...stats }]) => {
+  const row = [name, { ...stats, modelTokens:[...modelTokens] }];
+  // Keep the numeric fields consumed by customPeriod separate from daily metadata.
+  if (home) row.push({ latestSessions:home.latestSessions, modelResponses:[...home.modelResponses] });
+  return row;
+});
 
 function recordUsage({ totals, models, projects }, { u, model, legacy }, project, cell) {
   const name = model || '未知模型';
@@ -20,15 +24,31 @@ function recordUsage({ totals, models, projects }, { u, model, legacy }, project
     target.output += u.output_tokens;
     target.cached += u.cached_input_tokens;
   }
+  return projectStats;
 }
 
 export function dailyActivity() {
   const days = new Map();
+  const latest = new Map();
   return {
-    addRecord(record, project) {
+    addRecord(record, project, sessionId) {
       const day = new Date(record.time).setHours(0, 0, 0, 0);
       if (!days.has(day)) days.set(day, rangeCounts());
-      recordUsage(days.get(day), record, project);
+      const stats = recordUsage(days.get(day), record, project);
+      if (!sessionId) return;
+      const home = stats.home ??= { latestSessions:0, modelResponses:new Map() };
+      if (!record.legacy && record.model) {
+        const models = home.modelResponses;
+        models.set(record.model, (models.get(record.model) ?? 0) + 1);
+      }
+      // All Home Studio ranges end today. Count each session only on its latest
+      // usage day so trailing ranges stay exact without sending session IDs.
+      const previous = latest.get(sessionId);
+      if (!previous || day > previous.day) {
+        if (previous) previous.home.latestSessions--;
+        home.latestSessions++;
+        latest.set(sessionId, { day, home });
+      }
     },
     serialize() {
       return [...days].map(([start, day]) => ({

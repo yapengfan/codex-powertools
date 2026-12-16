@@ -65,6 +65,9 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   }
   const overview = home.locator('button[data-view="overview"]');
   assert.match(await overview.innerText(), /概览/);
+  const largeCell = home.locator('.heatmap .cell[title*="万"], .heatmap .cell[title*="亿"]').first();
+  await largeCell.hover();
+  assert.equal(await home.locator('#summary').innerText(), await largeCell.getAttribute('title'));
   const color = () => home.locator('.panel').evaluate(el => getComputedStyle(el).backgroundColor);
   const dark = await color();
   await page.click('#theme');

@@ -885,7 +885,14 @@ export function installI18n(messages, initialHostLocale) {
     window.addEventListener('languagechange', onLanguageChange);
   }
 
+  const heatmapCompact = new Intl.NumberFormat('zh-CN', { notation:'compact', maximumFractionDigits:2 });
+  const heatmapExact = new Intl.NumberFormat('en-US');
   return {
+    formatHeatmapTokens(value) {
+      if (value == null) return '—';
+      if (currentLocale !== 'zh-CN') return heatmapExact.format(value);
+      return value < 10000 ? String(value) : heatmapCompact.format(value);
+    },
     formatNumericDate(value, precision = 'second') {
       const date = new Date(value);
       const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('/');

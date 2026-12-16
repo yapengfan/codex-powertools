@@ -199,10 +199,11 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
         el.toggleAttribute('data-empty', !level);
       } else el.dataset.level = Math.ceil(level * 4);
       const interval = chartDate.format(cell.start) + (cell.end && cell.end !== cell.start ? ' – ' + chartDate.format(cell.end) : '');
+      const tokens = trend && cell.tokens != null ? count.format(cell.tokens) : i18n.formatHeatmapTokens(cell.tokens);
       const text = account
         ? t(cell.tokens == null ? 'home.accountUnknown' : cell.unknown ? 'home.accountPartialDetail' : 'home.accountDetail',
-          { date:interval, tokens:cell.tokens == null ? '—' : count.format(cell.tokens) })
-        : t('home.detail', { date:interval, tokens:count.format(cell.tokens), responses:count.format(cell.responses) });
+          { date:interval, tokens })
+        : t('home.detail', { date:interval, tokens, responses:count.format(cell.responses) });
       el.title = text;
       el.setAttribute('role','img');
       el.setAttribute('aria-label',text);

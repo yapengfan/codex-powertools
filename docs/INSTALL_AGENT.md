@@ -5,7 +5,7 @@
 ## 核心原则
 
 1. **零第三方依赖**：项目只使用 Node.js 标准库，**不需要运行 `npm install`**。
-2. **按正式版标签安装**：`main` 为日常开发集成主干。首次安装不要直接停留在 `main`，应先切换到最新正式稳定版本标签（`vX.Y.Z`，跳过 `-alpha` / `-beta` / `-rc` 等预发布标签）后再执行 `npm run setup`。
+2. **按正式版标签安装**：`main` 为日常开发集成主干。首次安装优先切换到本仓库最新正式稳定版本标签（`vX.Y.Z`，跳过 `-alpha` / `-beta` / `-rc` 等预发布标签）后再执行 `npm run setup`。尚无稳定版本时使用 `main`。
 3. **源码与运行目录**：建议保留 `~/.codex-powertools`（Windows 可用 `%USERPROFILE%\.codex-powertools`）作为维护用源码目录。安装器将固定启动器与各版本运行文件复制到 `~/Library/Application Support/Codex Powertools/`（macOS）或 `%LOCALAPPDATA%\Codex Powertools\`（Windows）。
 4. **不触碰用户数据**：不要修改、移动或清理 `~/.codex` 中的会话日志、配置与登录状态。
 5. **默认不强行重启客户端**：除非用户明确要求立即重启，否则执行 `npm run setup` 时**不要**附带 `--relaunch`，避免打断正在进行的对话。
@@ -29,14 +29,14 @@
 ## 2. 首次安装（macOS / Windows）
 
 ```sh
-git clone https://github.com/gaoyang/codex-powertools.git ~/.codex-powertools
+git clone https://github.com/yapengfan/codex-powertools.git ~/.codex-powertools
 cd ~/.codex-powertools
 LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
-git checkout "$LATEST_TAG"
+git checkout "${LATEST_TAG:-main}"
 npm run setup
 ```
 
-- 优先切换到最新正式稳定 GitHub Release 对应的 `vX.Y.Z` 标签；如果仓库中尚无正式标签，再先向用户确认是否直接从 `main` 安装。
+- 优先切换到最新正式稳定 GitHub Release 对应的 `vX.Y.Z` 标签；如果仓库中尚无正式标签，从 `main` 安装。
 - 如果 `~/.codex-powertools` 已存在：
   - 先检查 `git -C ~/.codex-powertools remote -v` 是否为 `codex-powertools` 仓库；若是，已安装的用户走下方更新流程，首次注册后台守护时在工作区干净的前提下先执行 `git fetch --tags origin` 并切换到最新正式标签，再运行 `npm run setup`。
   - 若是无关目录，不要覆盖，先询问用户改用其他目录。

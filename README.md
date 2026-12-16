@@ -4,7 +4,7 @@
 
 **为 Codex 桌面端打造的本机用量看板与交互动效增强工具**
 
-[![最新发布版本](https://img.shields.io/github/v/release/gaoyang/codex-powertools)](https://github.com/gaoyang/codex-powertools/releases/latest) [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-43853D)](package.json) [![MIT 许可证](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![最新发布版本](https://img.shields.io/github/v/release/yapengfan/codex-powertools)](https://github.com/yapengfan/codex-powertools/releases) [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-43853D)](package.json) [![MIT 许可证](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **简体中文** | [English](README.en.md)
 
@@ -75,12 +75,12 @@
 
 ```text
 请帮我安装 Codex Powertools：
-https://github.com/gaoyang/codex-powertools
+https://github.com/yapengfan/codex-powertools
 
 请按以下步骤执行：
 1. 先阅读 README.md 和 docs/INSTALL_AGENT.md。
 2. 将仓库克隆到固定目录（默认 ~/.codex-powertools，不要放在临时目录），
-   并切换到最新正式稳定版本标签（vX.Y.Z，不要直接基于 main 分支安装）。
+   优先选择本仓库最新稳定版；尚未发布时使用 main。
 3. 检查本机 Node.js 版本（需 >= 22），再运行 npm run setup 完成安装。
 4. 不要修改或清理我现有的 Codex 会话和配置，
    也不要强制关闭当前正在运行的 Codex / ChatGPT 桌面端。
@@ -92,10 +92,10 @@ Agent 安装流程细则见 [docs/INSTALL_AGENT.md](docs/INSTALL_AGENT.md)。
 
 ### 方式二：手动在终端安装（macOS / Windows 无感守护）
 
-按最新正式稳定版本标签（当前为 `v0.5.1`，可在 [Releases](https://github.com/gaoyang/codex-powertools/releases/latest) 查看）将仓库克隆到固定目录并运行一次安装命令，即可注册后台守护进程（macOS 使用 `LaunchAgent`，Windows 使用当前用户级 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 自启 + 无窗口后台守护，均无需管理员权限，也无需 `npm install`）：
+本仓库在首次[正式发布](https://github.com/yapengfan/codex-powertools/releases)前使用 `main`。将仓库克隆到固定目录并运行一次安装命令，即可注册后台守护进程（macOS 使用 `LaunchAgent`，Windows 使用当前用户级 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 自启 + 无窗口后台守护，均无需管理员权限，也无需 `npm install`）：
 
 ```sh
-git clone --branch v0.5.1 https://github.com/gaoyang/codex-powertools.git ~/.codex-powertools
+git clone --branch main https://github.com/yapengfan/codex-powertools.git ~/.codex-powertools
 cd ~/.codex-powertools
 npm run setup
 ```

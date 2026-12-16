@@ -2,7 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { maxBytes, newer, stage, verifyRelease } from './release-format.mjs';
 
-const upstream = 'https://github.com/gaoyang/codex-powertools/releases';
+const repository = 'yapengfan/codex-powertools';
+const releases = 'https://github.com/' + repository + '/releases';
 const minute = 60_000;
 const activeInterval = 15 * minute;
 const idleInterval = 24 * 60 * minute;
@@ -44,6 +45,11 @@ function parseNotes(body) {
 }
 
 export function createUpdates({ root, store, version, restart, download = get, now = Date.now }) {
+  // Never reuse a previous publisher's staged package or cached notes.
+  if (store.read().updateRepository !== repository) {
+    store.save({ updateRepository:repository, staged:null, available:null, deferred:false,
+      currentNotes:null, lastCheck:0, lastCheckPid:null });
+  }
   const initial = store.read();
   let candidate = initial.available && newer(initial.available.version, version) ? initial.available : undefined;
   let busy = false;
@@ -59,7 +65,7 @@ export function createUpdates({ root, store, version, restart, download = get, n
 
   async function releaseNotes(target) {
     const tag = 'v' + target;
-    const metadata = JSON.parse(await download('https://api.github.com/repos/gaoyang/codex-powertools/releases/tags/' + tag, 512 * 1024));
+    const metadata = JSON.parse(await download('https://api.github.com/repos/' + repository + '/releases/tags/' + tag, 512 * 1024));
     if (metadata.tag_name === tag) return parseNotes(metadata.body);
   }
 
@@ -85,7 +91,7 @@ export function createUpdates({ root, store, version, restart, download = get, n
     const launchPid = pid;
     if (launchPid) checkedPid = launchPid;
     setStatus('正在检查更新…', 'checking');
-    const bytes = await download(upstream + '/latest/download/release.json', 65536, true);
+    const bytes = await download(releases + '/latest/download/release.json', 65536, true);
     let nextCandidate;
     if (bytes) {
       const keyPath = path.join(root, 'release.pub');
@@ -95,7 +101,7 @@ export function createUpdates({ root, store, version, restart, download = get, n
         if (error.code !== 'ENOENT') throw error;
       }
       // Pre-release source installs bootstrap the key from the maintainer's repository.
-      const trustedKey = key ?? await download('https://raw.githubusercontent.com/gaoyang/codex-powertools/HEAD/release.pub', 4096);
+      const trustedKey = key ?? await download('https://raw.githubusercontent.com/' + repository + '/HEAD/release.pub', 4096);
       const release = verifyRelease(JSON.parse(bytes), trustedKey);
       if (!key) await writeFile(keyPath, trustedKey, { flag: 'wx' });
       if (newer(release.version, version)) {
@@ -121,7 +127,7 @@ export function createUpdates({ root, store, version, restart, download = get, n
   async function fetchPackage() {
     const release = candidate;
     setStatus('正在下载并校验…', 'downloading');
-    const bytes = await download(upstream + '/download/v' + release.version + '/powertools.json', Math.min(maxBytes, release.bytes));
+    const bytes = await download(releases + '/download/v' + release.version + '/powertools.json', Math.min(maxBytes, release.bytes));
     const active = await stage(root, bytes, release);
     store.save({ staged: { ...release, active }, deferred: false });
     setStatus('更新已就绪', 'ready');

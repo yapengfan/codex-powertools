@@ -110,11 +110,16 @@ test('installI18n is self-contained for CDP injection, follows Codex UI/config/r
     assert.equal(i18n.locale, 'en');
     assert.equal(i18n.intlLocale, 'en-US');
     assert.equal(i18n.t('nav.overview'), 'Overview');
+    assert.equal(i18n.formatHeatmapTokens(123456789), '123,456,789');
 
     // Host config switches to zh-CN -> updates live.
     assert.equal(i18n.setHostLocale('zh-CN'), true);
     assert.equal(i18n.locale, 'zh-CN');
     assert.equal(i18n.t('nav.overview'), '概览');
+    for (const [n, expected] of [[null,'—'],[0,'0'],[9999,'9999'],[10000,'1万'],
+      [1234567,'123.46万'],[100000000,'1亿'],[123456789,'1.23亿']]) {
+      assert.equal(i18n.formatHeatmapTokens(n), expected);
+    }
 
     // Codex sidebar UI shows English labels (e.g. offline fallback) -> UI signal wins in auto mode.
     railButtons = [

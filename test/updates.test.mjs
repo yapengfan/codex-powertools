@@ -264,3 +264,22 @@ test('one-click update only applies a verified reload package for the requested 
   assert.equal(restart.restarts, 0);
   assert.equal(restart.store.read().active, restart.original);
 });
+
+test('publisher switch clears old updates and fetches all assets from the fork', async t => {
+  const f = await fixture(t);
+  f.store.save({ updateRepository:'old/repo', currentNotes:{version:'0.5.1',notes:'old'},
+    staged:{version:'99.0.0', active:'old'}, available:{version:'99.0.0'}, deferred:true });
+  const updates = f.make();
+  assert.equal(updates.snapshot().ready, false);
+  assert.equal(updates.snapshot().target, undefined);
+  assert.equal(f.store.read().currentNotes, null);
+  assert.equal(f.store.read().deferred, false);
+  await updates.action('check');
+  assert.deepEqual(f.addresses, [
+    'https://github.com/yapengfan/codex-powertools/releases/latest/download/release.json',
+    'https://raw.githubusercontent.com/yapengfan/codex-powertools/HEAD/release.pub',
+    'https://api.github.com/repos/yapengfan/codex-powertools/releases/tags/v' + f.target,
+    'https://github.com/yapengfan/codex-powertools/releases/download/v' + f.target + '/powertools.json'
+  ]);
+  assert.equal(updates.snapshot().ready, true);
+});

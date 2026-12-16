@@ -1,6 +1,6 @@
 # 发布 Powertools 更新
 
-更新器读取 gaoyang/codex-powertools 的最新稳定 GitHub Release。首个版本可以使用当前 package.json 中的 0.1.0。后续每次发布都使用新的三段式版本号，标签为 `v<version>`。
+更新器读取 yapengfan/codex-powertools 的最新稳定 GitHub Release。内置更新仅接受比本机版本更高的版本。首次发布需高于已有源码安装的版本，每次发布都使用新的三段式版本号，标签为 `v<version>`。
 
 ## 分支与发布约定
 
@@ -10,7 +10,7 @@
 
 ## 首次发布
 
-在仓库外生成并备份 Ed25519 签名私钥。将公钥作为仓库根目录的 `release.pub` 提交到默认分支，并包含在首个发布标签中。例如，在仓库根目录运行以下命令，私钥路径应是尚未使用的文件名。
+本仓库已配置独立的 `release.pub`。发布时使用配套的 Ed25519 私钥并在仓库外妥善备份。以下步骤仅供新分叉初始化使用，已有安装的仓库请勿直接替换密钥。将公钥作为仓库根目录的 `release.pub` 提交到默认分支，并包含在首个发布标签中。例如，在仓库根目录运行以下命令，私钥路径应是尚未使用的文件名。
 
 ```sh
 openssl genpkey -algorithm ED25519 -out ~/powertools-release-private.pem

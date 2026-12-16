@@ -4,7 +4,7 @@
 
 **Local usage dashboard and visual effects for the Codex desktop app**
 
-[![Latest release](https://img.shields.io/github/v/release/gaoyang/codex-powertools)](https://github.com/gaoyang/codex-powertools/releases/latest) [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-43853D)](package.json) [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/yapengfan/codex-powertools)](https://github.com/yapengfan/codex-powertools/releases) [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-43853D)](package.json) [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [简体中文](README.md) | **English**
 
@@ -75,13 +75,13 @@ Copy the prompt below to your AI agent (such as Codex, Claude Code, or Antigravi
 
 ```text
 Please install Codex Powertools for me:
-https://github.com/gaoyang/codex-powertools
+https://github.com/yapengfan/codex-powertools
 
 Follow these steps:
 1. Read README.en.md and docs/INSTALL_AGENT.md first.
 2. Clone the repo to a permanent directory
    (default ~/.codex-powertools; do not use a temp directory)
-   and check out the latest stable release tag (vX.Y.Z; do not install directly from main).
+   and use this fork’s latest stable release, or main before the first release.
 3. Verify Node.js >= 22, then run `npm run setup`.
 4. Do not modify or clear my existing Codex sessions or config,
    and do not force-quit a running Codex / ChatGPT desktop app.
@@ -93,10 +93,10 @@ See [docs/INSTALL_AGENT.md](docs/INSTALL_AGENT.md) for detailed agent installati
 
 ### Option 2: Manual Terminal Setup (macOS / Windows Background Daemon)
 
-Clone the repository at the latest stable release tag (currently `v0.5.1`; check [Releases](https://github.com/gaoyang/codex-powertools/releases/latest)) to a permanent location and run setup once to register the background daemon (`LaunchAgent` on macOS, or user-level `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` autostart + hidden supervisor on Windows; no admin rights and no `npm install` needed):
+Until the first [stable release](https://github.com/yapengfan/codex-powertools/releases), clone this fork from `main` to a permanent location and run setup once to register the background daemon (`LaunchAgent` on macOS, or user-level `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` autostart + hidden supervisor on Windows; no admin rights and no `npm install` needed):
 
 ```sh
-git clone --branch v0.5.1 https://github.com/gaoyang/codex-powertools.git ~/.codex-powertools
+git clone --branch main https://github.com/yapengfan/codex-powertools.git ~/.codex-powertools
 cd ~/.codex-powertools
 npm run setup
 ```

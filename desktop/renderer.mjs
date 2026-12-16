@@ -391,7 +391,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       button.style.setProperty('--cell', colors[level]);
       button.setAttribute('aria-label', t('overview.heatTip', {
         interval,
-        tokens: n.toLocaleString(i18n.intlLocale)
+        tokens: i18n.formatHeatmapTokens(n)
       }));
       button.onpointerenter = button.onfocus = button.onclick = () => showHeatTip(button);
       button.onpointerleave = button.onblur = hideHeatTip;
@@ -602,7 +602,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       cell.toggleAttribute('data-unknown', day.unknown);
       const label = day.tokens == null
         ? t('overview.account.dayUnknown', { date:day.date })
-        : t('overview.account.dayTokens', { date:day.date, tokens:fullNumber(day.tokens) });
+        : t('overview.account.dayTokens', { date:day.date, tokens:i18n.formatHeatmapTokens(day.tokens) });
       cell.title = label;
       cell.setAttribute('role', 'img');
       cell.setAttribute('aria-label', label);

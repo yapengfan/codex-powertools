@@ -1100,7 +1100,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const observer = new MutationObserver(schedule);
   i18n.subscribe(schedule);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [
-    'data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
+    'data-sidebar-primary-navigation','data-sidebar-nav-list','data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
     'title','role','data-app-action-sidebar-thread-active','data-app-shell-active-page','data-app-shell-shared-local-frame',
     'data-home-feed-composer','data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
     'data-composer-surface-variant','data-composer-markdown','contenteditable','class'] });
@@ -1167,11 +1167,15 @@ export function installSidebar(payload, installRecords, installAppearance, mount
 // Serialized by the CDP mounter, so keep all DOM dependencies local.
 export function mountEntry({ rail, sidebar, entry, entryIcon, row, label, hideTip }) {
   let anchor;
+  // The desktop sidebar scrolls More out of view when restoring a thread.
+  // Keep the entry in the fixed navigation group without changing scrollTop.
+  const primary = !rail && sidebar?.querySelector?.('[data-sidebar-primary-navigation="true"] > [data-sidebar-nav-list]');
   if (!rail && sidebar) {
     // More has no destination ID. Restrict matching to navigation rows, never chat titles.
     const items = sidebar.querySelectorAll('button:has(.gap-nav-row-content), [data-sidebar-destination]');
     const buttons = Array.from(items).filter(item => item !== entry && !item.closest('[role="menu"]'));
-    anchor = buttons.find(item => /^(More|更多)$/i.test(item.querySelector('.text-fade-truncate')?.textContent.trim()))
+    anchor = primary?.querySelector?.('button:not(#codex-powertools-entry)')
+      ?? buttons.find(item => /^(More|更多)$/i.test(item.querySelector('.text-fade-truncate')?.textContent.trim()))
       ?? buttons.find(item => item.getAttribute('aria-haspopup') === 'menu' && !item.hasAttribute('data-sidebar-destination'))
       ?? buttons.filter(item => item.hasAttribute('data-sidebar-destination')).at(-1);
   }
@@ -1195,6 +1199,10 @@ export function mountEntry({ rail, sidebar, entry, entryIcon, row, label, hideTi
     const value = native?.getAttribute(attr);
     if (value == null) entry.removeAttribute(attr);
     else if (entry.getAttribute(attr) !== value) entry.setAttribute(attr, value);
+  }
+  if (primary) {
+    if (primary.lastElementChild !== entry) { hideTip(); primary.append(entry); }
+    return;
   }
   if (anchor.nextElementSibling !== entry) { hideTip(); anchor.after(entry); }
 }

@@ -70,6 +70,13 @@ export function buildWindowsStartScript({ nodePath, supervisorPath, daemonArgs =
     `$nodePath = '${escapePowerShellSingleQuoted(nodePath)}'`,
     `$argLine = '${escapePowerShellSingleQuoted(argLine)}'`,
     'Start-Process -FilePath $nodePath -ArgumentList $argLine -WindowStyle Hidden',
+    'if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "launch-client-at-login")) {',
+    '  $release = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "boot.json") | ConvertFrom-Json).active',
+    '  $login = Join-Path $PSScriptRoot "versions/$release/desktop/windows-login.mjs"',
+    '  if (Test-Path -LiteralPath $login) {',
+    `    & $nodePath $login ${daemonArgs.map(arg => "'" + escapePowerShellSingleQuoted(arg) + "'").join(' ')} *>> (Join-Path $PSScriptRoot "logs/login.log")`,
+    '  }',
+    '}',
     ''
   ].join('\r\n');
 }

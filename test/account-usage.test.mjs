@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeAccountUsage, readAccountUsage } from '../desktop/account-usage.mjs';
+import { normalizeAccountUsage, readAccountUsage, createAccountUsageCache } from '../desktop/account-usage.mjs';
 
 const observed = new Date('2026-06-20T01:00:00Z');
 const sample = () => ({
@@ -91,4 +91,22 @@ test('RPC error is sanitized', async () => {
 test('unresponsive process times out and is cleaned up', async () => {
   const code = "process.stdin.resume();";
   await assert.rejects(readAccountUsage({launch:launch(code),timeoutMs:300}), /timeout/);
+});
+
+test('account polling coalesces requests, expires failed snapshots and retries', async () => {
+  let now = 1000, calls=0, fail=false;
+  const cache = createAccountUsageCache({
+    now:()=>now, intervalMs:100, retryMs:20, maxAgeMs:250,
+    read:async()=>{ calls++; if(fail) throw Error('private'); return normalizeAccountUsage(sample(),observed); }
+  });
+  assert.deepEqual(cache.snapshot(), {state:'loading',value:null});
+  await Promise.all([cache.refresh(),cache.refresh()]);
+  assert.equal(calls,1);
+  assert.equal(cache.snapshot().state,'live');
+  now+=99; await cache.refresh(); assert.equal(calls,1);
+  fail=true; now++; await cache.refresh();
+  assert.equal(cache.snapshot().state,'stale');
+  assert.equal(cache.snapshot().value.summary.lifetimeTokens,300);
+  now+=150; assert.deepEqual(cache.snapshot(),{state:'unavailable',value:null});
+  fail=false; await cache.refresh(); assert.equal(cache.snapshot().state,'live');
 });

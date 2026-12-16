@@ -166,6 +166,18 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   await detached();
   await form.evaluate(el => { el.dataset.composerPlacement = 'home'; });
   await home.waitFor();
+  // The thread list may be restored hundreds of pixels below More.
+  await page.locator('#app-shell-sidebar').evaluate(sidebar => {
+    const header = document.createElement('div');
+    header.dataset.sidebarPrimaryNavigation = 'true';
+    header.innerHTML = '<div data-sidebar-nav-list><button>New</button></div>';
+    sidebar.prepend(header);
+  });
+  const pinned = page.locator('[data-sidebar-primary-navigation] #codex-powertools-entry');
+  await pinned.waitFor();
+  await pinned.evaluate(el => el.remove());
+  await pinned.waitFor();
+  assert.equal(await entry.count(), 1);
   // React may replace the navigation subtree independently of the current page.
   const restoreNav = await entry.evaluateHandle(el => {
     const nav = el.closest('#app-shell-sidebar, [data-app-navigation-rail]');

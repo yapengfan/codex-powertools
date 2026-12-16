@@ -67,3 +67,7 @@ npm run status
 ```
 
 如需移除整套 Powertools 后台守护和自启项，使用 `npm run uninstall`。无需清理 Codex 会话、日志或配置。
+
+### Windows 登录时启动客户端（可选）
+
+若客户端在守护之前启动，守护会保留已有会话，无法给运行中的进程补加 CDP 参数。使用固定端口安装后，可先关闭 ChatGPT 自带的登录启动，再在 `%LOCALAPPDATA%\Codex Powertools` 新建空文件 `launch-client-at-login`。下次登录时，Powertools 启动脚本会按安装时的端口启动客户端。已有进程、端口占用或自动端口模式下会跳过。执行结果见 `logs/login.log`。删除标记文件并恢复原来的 ChatGPT 登录启动选项即可回滚。卸载 Powertools 前也请恢复该选项。

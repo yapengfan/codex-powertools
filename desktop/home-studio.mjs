@@ -45,11 +45,14 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       node.closest(pageSelector) === page && visible(node) &&
       (node.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING));
     if (!greeting) return;
-    // ChatGPT positions the composer in an explicit grid row. Keep the
-    // panel within that row but outside the form and native suggestions.
     if (composer.hasAttribute('data-chatgpt-composer')) {
-      if (feed && page.contains(feed) && !feed.closest('form')) return feed;
-      return;
+      if (!feed || !page.contains(feed) || feed.closest('form')) return;
+      // Use a separate grid row only on the known ChatGPT home layout.
+      // Keep the native form and suggestions in their original DOM.
+      const region = feed.closest('[class~="sm:home-composer-centered"] > [class~="sm:contents"]');
+      if (region?.querySelector(':scope > [class~="sm:row-start-2"]')?.contains(feed) &&
+          region.querySelector(':scope > [class~="sm:row-start-3"]')) return region;
+      return feed;
     }
     // Insert beside the composer branch, never inside its form or editor.
     let branch = composer;

@@ -48,12 +48,24 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     }
     :has(+ #codex-powertools-home-studio) [data-testid="home-icon"]{width:24px;height:24px;opacity:.75}
     :has(+ #codex-powertools-home-studio) .min-h-28:has([data-testid="home-icon"]){min-height:34px}
-    @media (min-height:800px) {
-      [class~="sm:home-composer-centered"]:has(#codex-powertools-home-studio + [data-home-feed-composer]){
-        grid-template-rows:136px auto 1fr
-      }
+    /* Greeting, dashboard, scrollable suggestions, then the native composer. */
+    [class~="sm:home-composer-centered"]:has(> #codex-powertools-home-studio){
+      grid-template-rows:clamp(142px,calc(35dvh - 150px),240px) minmax(0,max-content) minmax(72px,1fr) auto
     }
-    [class~="sm:home-composer-centered"]:has(#codex-powertools-home-studio + [data-home-feed-composer]) .text-center:has(h1 [data-headline]){
+    [class~="sm:home-composer-centered"] > #codex-powertools-home-studio{
+      --studio-offset:calc(var(--thread-content-max-width,42rem) / 2 - 16px);
+      grid-row:2;min-height:0;overflow:auto;scrollbar-width:thin;align-self:start;max-height:100%
+    }
+    #codex-powertools-home-studio + [class~="sm:contents"] > [class~="sm:row-start-2"]{
+      grid-row:4;padding-bottom:20px
+    }
+    #codex-powertools-home-studio + [class~="sm:contents"] > [class~="sm:row-start-3"]{
+      justify-content:flex-end
+    }
+    #codex-powertools-home-studio + [class~="sm:contents"] > [class~="sm:row-start-3"] > :last-child{
+      margin-top:0
+    }
+    [class~="sm:home-composer-centered"]:has(> #codex-powertools-home-studio) .text-center:has(h1 [data-headline]){
       text-align:start
     }
     #codex-powertools-entry{-webkit-app-region:no-drag;display:flex;align-items:center;justify-content:center}

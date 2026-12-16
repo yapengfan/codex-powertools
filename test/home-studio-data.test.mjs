@@ -103,3 +103,30 @@ test('legacy snapshots, missing project/model labels and empty reports', async t
   assert.equal(homeStudioData(data, { project:'未知项目' }).topModel, null);
   assert.equal(homeStudioData(data).topModel, 'old');
 });
+
+test('account data uses UTC and preserves absent buckets separately from explicit zero', () => {
+  const generatedAt = '2026-06-20T01:00:00Z';
+  const report = { generatedAt, accountUsage:{state:'live',value:{
+    observedAt:generatedAt, latestDate:'2026-06-19', dailySumMatchesLifetime:true,
+    summary:{lifetimeTokens:300,peakDailyTokens:200,longestRunningTurnSec:100,currentStreakDays:1,longestStreakDays:2},
+    daily:[{date:'2026-06-17',tokens:100},{date:'2026-06-18',tokens:0},{date:'2026-06-19',tokens:200}]
+  }}};
+  const all=homeStudioData(report,{source:'account'});
+  assert.equal(all.tokens,300);
+  assert.equal(all.activeDays,2);
+  assert.equal(all.longestRunningTurnSec,100);
+  assert.equal(all.heatmap.length,182);
+  assert.deepEqual(all.heatmap.slice(-4).map(c=>[c.tokens,c.unknown]),[[100,false],[0,false],[200,false],[null,true]]);
+  assert.equal(all.heatmap.at(-1).start,Date.parse('2026-06-20T00:00:00Z'));
+  const week=homeStudioData(report,{source:'account',days:7,project:'not-applicable'});
+  assert.equal(week.tokens,300);
+  assert.equal(week.trend.length,7);
+  assert.equal(week.trend.at(-1).tokens,null);
+  assert.equal(week.trend.at(-1).unknown,true);
+  assert.equal(week.trend.at(-2).unknown,false);
+  const none=homeStudioData({generatedAt},{source:'account'});
+  assert.equal(none.tokens,null);
+  assert.equal(none.activeDays,null);
+  assert.equal(none.accountState,'unavailable');
+  assert.ok(none.heatmap.every(c=>c.unknown && c.tokens===null));
+});

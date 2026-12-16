@@ -9,11 +9,14 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   let chromium;
   try { ({ chromium } = createRequire(import.meta.url)('playwright')); }
   catch (err) {
-    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+    if (err.code !== 'MODULE_NOT_FOUND' || process.env.POWERTOOLS_REQUIRE_BROWSER === '1') throw err;
     return t.skip('Optional browser test needs Playwright');
   }
   const executablePath = process.env.CHROME_BIN || ['/usr/bin/chromium', chromium.executablePath()].find(existsSync);
-  if (!executablePath) return t.skip('Install Chromium or set CHROME_BIN to run the mock browser test');
+  if (!executablePath) {
+    if (process.env.POWERTOOLS_REQUIRE_BROWSER === '1') throw Error('Chromium is required in CI');
+    return t.skip('Install Chromium or set CHROME_BIN to run the mock browser test');
+  }
 
   const html = await previewHtml();
   const browser = await chromium.launch({ executablePath });

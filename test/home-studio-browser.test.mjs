@@ -116,6 +116,17 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   assert.match(await home.locator('.cell').last().getAttribute('aria-label'),/Not reported/);
   assert.ok(await home.locator('.month-labels span').count() >= 5);
   assert.match(await home.locator('#snapshot').innerText(),/Account · UTC/);
+  await home.locator('#dashboard').click();
+  await report.locator('#account-report').waitFor({ state:'visible' });
+  await detached();
+  assert.match(await report.locator('#account-stats').innerText(),/300/);
+  assert.equal(await report.locator('#account-calendar .account-cell').count(),2);
+  assert.equal(await report.locator('#account-daily tbody tr').count(),1);
+  assert.equal(await report.locator('[data-tab="requests"]').isVisible(),false);
+  await report.locator('[data-account-days="7"]').click();
+  assert.equal(await report.locator('#account-calendar .account-cell').count(),7);
+  await report.locator('[data-usage="total"]').click();
+  await report.locator('#usage-report').waitFor({ state:'visible' });
   await home.locator('#source').selectOption('current');
   assert.equal(await home.locator('#project').inputValue(),'Atlas');
   await home.locator('button[data-days="30"]').click();

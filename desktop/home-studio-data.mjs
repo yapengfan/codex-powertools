@@ -33,6 +33,27 @@ export function homeStudioData(report, { days = 0, project = '', source = 'curre
     for (const bin of trend) {
       bin.unknown = bin.count !== Math.round((bin.end-bin.start)/unit)+1;
     }
+    // Keep reported buckets distinct from calendar dates with no returned row.
+    // The latter remain unknown rather than being silently converted to zero.
+    const timelineSpan = Math.min(span, 365);
+    const accountTimeline = Array.from({length:timelineSpan}, (_,i) => {
+      const age = timelineSpan - 1 - i;
+      return {
+        date:new Date(at(age)).toISOString().slice(0,10),
+        tokens:rows.has(age) ? rows.get(age) : null,
+        unknown:!rows.has(age)
+      };
+    });
+    const accountDaily = selected.map(([age,tokens]) => ({
+      date:new Date(at(age)).toISOString().slice(0,10), tokens
+    })).sort((a,b) => a.date.localeCompare(b.date));
+    const allAges = [...rows.keys()];
+    const accountCoverageStart = allAges.length
+      ? new Date(at(Math.max(...allAges))).toISOString().slice(0,10) : null;
+    const accountCoverageEnd = allAges.length
+      ? new Date(at(Math.min(...allAges))).toISOString().slice(0,10) : null;
+    const accountDailySum = selected.length
+      ? selected.reduce((sum,[,tokens]) => sum + tokens,0) : null;
     const summary = value?.summary;
     // Lifetime values are authoritative for their own scope. Filtered totals
     // are sums of explicitly reported buckets, not invented zeros.
@@ -45,7 +66,10 @@ export function homeStudioData(report, { days = 0, project = '', source = 'curre
       longestStreakDays:summary?.longestStreakDays ?? null,
       heatmap, trend, accountState:snapshot?.state ?? 'unavailable',
       accountObservedAt:value?.observedAt ?? null, accountLatestDate:value?.latestDate ?? null,
-      accountReconciled:value?.dailySumMatchesLifetime ?? false
+      accountReconciled:value?.dailySumMatchesLifetime ?? false,
+      accountDaily, accountTimeline, accountDailySum,
+      accountReportedDays:selected.length, accountCoverageStart, accountCoverageEnd,
+      accountLifetimeReportedDays:rows.size
     };
   }
   const now = new Date(report.generatedAt);

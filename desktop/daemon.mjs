@@ -297,6 +297,7 @@ export async function runDaemon(options = {}) {
       if (running) await delay(interval);
     }
   } finally {
+    await mountOnce.close();
     winQueryClient?.close();
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);

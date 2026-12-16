@@ -55,6 +55,8 @@ select:hover { background:var(--soft) }
 .legend { gap:4px; flex:none }
 .legend i { width:10px; height:10px; border-radius:2px }
 .chart { display:grid; gap:3px; height:clamp(75px,18cqi,110px); grid-auto-flow:column }
+.chart.pending { border-radius:6px; background:var(--soft) }
+.filters :disabled { opacity:.65; cursor:default }
 .heatmap { grid-template:repeat(7,1fr) / repeat(26,minmax(0,1fr)) }
 .cell { border-radius:3px }
 [data-level="0"] { background:var(--idle) }

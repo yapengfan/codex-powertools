@@ -137,3 +137,69 @@ test('sidebar entry follows More across rerenders and falls back to the last des
   sync();
   assert.deepEqual(placements, ['More', '更多', 'Plugins']);
 });
+
+test('watch mounts before history, coalesces scans and starts TTL at completion', async () => {
+  let clock = Date.parse('2026-12-16T00:00:00Z'), scans = 0;
+  const gate = Promise.withResolvers();
+  const payloads = [];
+  const mount = await createSidebarMounter({
+    watch:true, offline:true, localHomes:async home => [home], readCodexLocale:async () => null,
+    now:() => new Date(clock),
+    buildReport:async ({ now }) => { scans++; await gate.promise; return { generatedAt:now.toISOString() }; },
+    runOnPages:async (_, fn, payload) => {
+      if (fn === installSidebar) payloads.push(payload);
+      return [{ visible:true, upToDate:true }];
+    }
+  });
+  mount.warmup();
+  await mount();
+  await mount();
+  assert.equal(scans, 1);
+  assert.equal(payloads[0].report.historyState, 'loading');
+  clock += 45000;
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  await mount();
+  assert.equal(scans, 1);
+  assert.equal(payloads[1].report.historyState, undefined);
+  assert.equal(payloads[1].instance, payloads[0].instance);
+  assert.notEqual(payloads[1].revision, payloads[0].revision);
+});
+
+test('initial history failure retries without losing the sidebar', async () => {
+  let time = 100000, attempts = 0;
+  const mount = await createSidebarMounter({
+    watch:true, offline:true, localHomes:async h => [h], readCodexLocale:async () => null,
+    now:() => new Date(time),
+    buildReport:async ({ now }) => {
+      if (++attempts === 1) throw Error('read error');
+      return { generatedAt:now.toISOString() };
+    },
+    runOnPages:async (_, fn, payload) => [payload.report?.historyState ?? 'ready']
+  });
+  mount.warmup();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await mount(), ['retry']);
+  time += 11000;
+  await mount();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await mount(), ['ready']);
+  assert.equal(attempts, 2);
+});
+
+test('real worker returns a usable snapshot without blocking initial injection', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = await mkdtemp(join(tmpdir(), 'pt-worker-'));
+  const mount = await createSidebarMounter({
+    watch:true, offline:true, home, localHomes:async () => [home], readCodexLocale:async () => null,
+    runOnPages:async (_, fn, payload) => [payload.report]
+  });
+  t.after(async () => { await mount.close(); await rm(home, { recursive:true, force:true }); });
+  assert.equal((await mount())[0].historyState, 'loading');
+  await mount.ready();
+  const [report] = await mount();
+  assert.ok(report.periods.week);
+  assert.equal(report.historyState, undefined);
+});

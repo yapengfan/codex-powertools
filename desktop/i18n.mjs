@@ -29,6 +29,8 @@ export const MESSAGES = {
     'home.snapshot': '本机统计 · {time}',
     'home.dashboard': '完整看板',
     'home.noQuota': '暂无快照',
+    'home.loading': '正在后台读取本机历史记录…',
+    'home.retry': '暂时无法读取历史记录，稍后自动重试',
     'home.empty': '所选范围内暂无用量记录',
 
     'overview.usageScopeAria': '用量统计范围',
@@ -280,6 +282,8 @@ export const MESSAGES = {
     'home.snapshot': 'Local usage · {time}',
     'home.dashboard': 'Full dashboard',
     'home.noQuota': 'No snapshot',
+    'home.loading': 'Loading local history in the background…',
+    'home.retry': 'History unavailable. Retrying shortly…',
     'home.empty': 'No usage in this range',
 
     'overview.usageScopeAria': 'Usage scope',

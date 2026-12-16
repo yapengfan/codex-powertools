@@ -40,6 +40,20 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   const detached = () => home.waitFor({ state: 'detached' });
   await home.waitFor();
   assert.ok(await home.evaluate(el => el.shadowRoot?.querySelector('.panel') && !el.querySelector('.panel')));
+  const apiKey = 'codex-powertools.sidebar';
+  const original = await home.elementHandle();
+  const loading = { historyState:'loading', generatedAt:new Date().toISOString(),
+    requests:[], threads:{}, limits:[], days:[], activityEvents:[] };
+  await page.evaluate(([key, value]) => window[Symbol.for(key)].update(value, value), [apiKey, loading]);
+  await home.locator('[aria-busy="true"]').waitFor();
+  assert.equal(await home.locator('[data-stat="tokens"]').innerText(), '—');
+  await entry.click();
+  await report.locator('footer').waitFor();
+  assert.match(await report.locator('footer').innerText(), /后台|Loading/);
+  await entry.click();
+  await page.evaluate(([key, value]) => window[Symbol.for(key)].update(value, value), [apiKey, mockReport()]);
+  await home.locator('[aria-busy="false"]').waitFor();
+  assert.ok(await original.evaluate(el => el.isConnected));
   const box = await home.boundingBox();
   const welcome = await page.locator('#welcome').boundingBox();
   assert.ok(welcome.y + welcome.height <= box.y && box.y + box.height <= (await composer.boundingBox()).y);

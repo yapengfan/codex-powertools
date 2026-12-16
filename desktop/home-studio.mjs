@@ -68,7 +68,24 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     $('.stats').append(tile);
   }
 
+  function showHistoryStatus(state) {
+    const loading = Boolean(state);
+    $('.panel').setAttribute('aria-busy', String(state === 'loading'));
+    project.disabled = loading;
+    for (const control of root.querySelectorAll('[data-view],[data-days]')) control.disabled = loading;
+    if (!loading) return;
+    if (!project.options.length) project.add(new Option(t('home.projects'), ''));
+    for (const value of root.querySelectorAll('[data-stat]')) value.textContent = value.title = '—';
+    summary.textContent = t('home.' + state);
+    chart.replaceChildren();
+    chart.className = 'chart pending';
+    $('.legend').hidden = $('.axis').hidden = $('#metric').hidden = true;
+    $('#snapshot').textContent = $('#snapshot').title = '';
+  }
+
   function drawStats() {
+    showHistoryStatus(report.historyState);
+    if (report.historyState) return;
     data = summarize(report, filters);
     if (filters.project && !data.projects.includes(filters.project)) {
       filters.project = '';

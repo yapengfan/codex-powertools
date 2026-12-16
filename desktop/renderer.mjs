@@ -550,7 +550,139 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   if (state?.period) $('#period').value = state.period;
   const formatDateRange = (start, end) => [start, end].map(date => date.replaceAll('-', '/')).join(' ~ ');
 
+  function renderAccount() {
+    $('#usage-report').hidden = true;
+    $('#account-report').hidden = false;
+    $('#period').hidden = true;
+    $('#dates').hidden = true;
+    dateTrigger.hidden = true;
+    $('#account-range').hidden = false;
+    closeDatePicker();
+
+    const snapshot = currentReport.accountUsage ?? { state:'unavailable', value:null };
+    const value = snapshot.value;
+    const data = homeStudioData(currentReport, { source:'account', days:accountDays });
+    const exact = new Intl.NumberFormat(i18n.intlLocale);
+    const number = n => n == null ? '—' : compact.format(n);
+    const fullNumber = n => n == null ? '—' : exact.format(n);
+    const duration = n => {
+      if (n == null) return '—';
+      const seconds = Math.floor(n);
+      return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+        .map(v=>String(v).padStart(2,'0')).join(':');
+    };
+    for (const button of $('#account-range').querySelectorAll('[data-account-days]')) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.accountDays) === accountDays));
+    }
+
+    const statusKey = {
+      live:'overview.account.live', stale:'overview.account.stale',
+      loading:'overview.account.loading', unavailable:'overview.account.unavailable'
+    }[snapshot.state] ?? 'overview.account.unavailable';
+    const observed = value?.observedAt
+      ? new Intl.DateTimeFormat(i18n.intlLocale, { dateStyle:'medium', timeStyle:'short', timeZone:'UTC' })
+        .format(new Date(value.observedAt)) + ' UTC' : '';
+    $('#account-status').textContent = t(statusKey)
+      + (value?.latestDate ? ' · ' + value.latestDate : '')
+      + (observed ? ' · ' + observed : '');
+
+    const stats = $('#account-stats');
+    stats.replaceChildren();
+    const stat = (label, val, detail) => {
+      const card = add(stats, 'div', '', 'tile');
+      const head = add(card, 'div', '', 'tile-head');
+      add(head, 'h3', label);
+      add(card, 'strong', val);
+      add(card, 'small', detail);
+    };
+    stat(t(accountDays ? 'overview.account.reportedTokens' : 'overview.account.lifetimeTokens'),
+      number(data.tokens), t(accountDays ? 'overview.account.reportedRangeDetail' : 'overview.account.lifetimeDetail'));
+    stat(t('overview.account.activeDays'), number(data.activeDays), t('overview.account.activeDaysDetail'));
+    stat(t('overview.account.peakDailyTokens'), number(data.peakDailyTokens), t('overview.account.lifetimeMetric'));
+    stat(t('overview.account.longestTurn'), duration(data.longestRunningTurnSec), t('overview.account.lifetimeMetric'));
+    stat(t('overview.account.currentStreak'), number(data.currentStreakDays), t('overview.account.lifetimeMetric'));
+    stat(t('overview.account.longestStreak'), number(data.longestStreakDays), t('overview.account.lifetimeMetric'));
+
+    const timeline = data.accountTimeline ?? [];
+    const calendar = $('#account-calendar');
+    calendar.replaceChildren();
+    const peak = Math.max(0, ...timeline.map(day => day.tokens ?? 0));
+    for (const day of timeline) {
+      const cell = add(calendar, 'span', '', 'account-cell');
+      const level = day.tokens > 0 && peak ? Math.ceil(Math.sqrt(day.tokens / peak) * 5) : 0;
+      cell.dataset.level = String(level);
+      cell.toggleAttribute('data-unknown', day.unknown);
+      const label = day.tokens == null
+        ? t('overview.account.dayUnknown', { date:day.date })
+        : t('overview.account.dayTokens', { date:day.date, tokens:fullNumber(day.tokens) });
+      cell.title = label;
+      cell.setAttribute('role', 'img');
+      cell.setAttribute('aria-label', label);
+    }
+    $('#account-start').textContent = timeline[0]?.date ?? '—';
+    $('#account-end').textContent = timeline.at(-1)?.date ?? '—';
+
+    const trend = $('#account-trend');
+    trend.replaceChildren();
+    const bins = data.trend ?? [];
+    const trendPeak = Math.max(0, ...bins.map(bin => bin.tokens ?? 0));
+    $('#account-trend-start').textContent = bins.length ? new Date(bins[0].start).toISOString().slice(0,10) : '—';
+    $('#account-trend-end').textContent = bins.length ? new Date(bins.at(-1).end ?? bins.at(-1).start).toISOString().slice(0,10) : '—';
+    for (const bin of bins) {
+      const bar = add(trend, 'span', '', 'account-bar');
+      const hasValue = Number.isFinite(bin.tokens);
+      const height = hasValue && trendPeak ? Math.max(2, bin.tokens / trendPeak * 100) : 2;
+      bar.style.height = height + '%';
+      bar.toggleAttribute('data-empty', !hasValue || !bin.tokens);
+      bar.toggleAttribute('data-unknown', Boolean(bin.unknown));
+      const start = new Date(bin.start).toISOString().slice(0,10);
+      const end = new Date(bin.end ?? bin.start).toISOString().slice(0,10);
+      const label = !hasValue
+        ? t('overview.account.binUnknown', { start, end })
+        : t('overview.account.binTokens', {
+          start, end, tokens:fullNumber(bin.tokens),
+          partial:bin.unknown ? t('overview.account.partialSuffix') : ''
+        });
+      bar.title = label;
+      bar.setAttribute('role', 'img');
+      bar.setAttribute('aria-label', label);
+    }
+
+    const daily = $('#account-daily');
+    daily.replaceChildren();
+    const rows = (data.accountDaily ?? []).slice().reverse();
+    $('#account-day-count').textContent = t('overview.account.reportedDays', { count:exact.format(rows.length) });
+    if (!rows.length) {
+      const row = add(daily, 'tr', '');
+      const empty = add(row, 'td', t('overview.account.noDaily'));
+      empty.colSpan = 3;
+    } else {
+      for (const day of rows) {
+        const row = add(daily, 'tr', '');
+        add(row, 'td', day.date);
+        const tokens = add(row, 'td', fullNumber(day.tokens));
+        tokens.title = fullNumber(day.tokens);
+        add(row, 'td', t('overview.account.reported'));
+      }
+    }
+
+    if (value) {
+      const start = value.earliestDate ?? data.accountCoverageStart ?? '—';
+      const end = value.latestDate ?? data.accountCoverageEnd ?? '—';
+      $('#account-coverage').textContent = t('overview.account.coverage', {
+        start, end, count:exact.format(value.daily?.length ?? data.accountLifetimeReportedDays ?? 0)
+      }) + ' · ' + t(value.dailySumMatchesLifetime ? 'overview.account.reconciled' : 'overview.account.incomplete');
+    } else {
+      $('#account-coverage').textContent = t('overview.account.noData');
+    }
+  }
+
   function render() {
+    if (usage === 'account') { renderAccount(); return; }
+    $('#account-report').hidden = true;
+    $('#usage-report').hidden = false;
+    $('#period').hidden = false;
+    $('#account-range').hidden = true;
     const { periods, days, generatedAt, quota, activityEvents } = overviewReport();
     quotaOption.hidden = !periods.quotaWeek;
     const selectedPeriod = $('#period').value;
@@ -761,8 +893,9 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const appearance = installAppearance(view,payload.beamCss,mergedReport().quota,mountComposer,createProgram,
     state?.preview,payload.powerSliderCss,i18n,{ pixels: mountParticles },schedule);
   let tab = state?.tab ?? 'overview';
-  let usage = state?.usage === 'total' ? 'total' : 'current';
-  const overviewReport = () => withLiveQuota(usage === 'current' ? currentReport : report);
+  let usage = ['total','account'].includes(state?.usage) ? state.usage : 'current';
+  let accountDays = [0,90,30,7].includes(state?.accountDays) ? state.accountDays : 0;
+  const overviewReport = () => withLiveQuota(usage === 'total' ? report : currentReport);
   let studio;
   function syncHomeStudio() {
     if (!appearance.homeStudioEnabled) {
@@ -773,13 +906,13 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     studio ??= installHomeStudio({
       template:payload.homeTemplate, i18n, summarize:homeStudioData, glyph, previous:state?.studio,
       getQuota:() => withLiveQuota(currentReport).quota,
-      openDashboard() {
-        usage = 'current';
+      openDashboard(source) {
+        usage = ['total','account'].includes(source) ? source : 'current';
         selectTab('overview');
         open();
       }
     });
-    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport);
+    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport, report);
   }
   const languageSelect = $('#language-preference');
   if (languageSelect) {
@@ -820,6 +953,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     selectTab('overview');
   });
   function selectTab(next) {
+    if (next === 'requests' && usage === 'account') next = 'overview';
     if (tab !== next) host.scrollTop = 0;
     hideHeatTip();
     if (next !== 'overview') closeDatePicker();
@@ -829,7 +963,9 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       $('#' + button.dataset.tab).hidden = button.dataset.tab !== tab;
     }
     selectUsageButton(usage);
-    const waiting = report.historyState && (tab === 'overview' || tab === 'requests');
+    const requestsButton = view.querySelector('[data-tab="requests"]');
+    if (requestsButton) requestsButton.hidden = usage === 'account';
+    const waiting = report.historyState && usage !== 'account' && (tab === 'overview' || tab === 'requests');
     $('footer').setAttribute('role', 'status');
     if (waiting) {
       $('#' + tab).hidden = true;
@@ -841,14 +977,25 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     if (tab === 'overview') render();
     if (tab === 'requests') records.requests();
     if (tab === 'quota') { records.quotas(); syncCycle(); }
+    const isAccount = tab === 'overview' && usage === 'account';
     const isCurrent = tab === 'overview' && usage === 'current';
-    const snapshot = tab === 'overview' ? overviewReport() : report;
+    const snapshot = isAccount ? currentReport : tab === 'overview' ? overviewReport() : report;
     $('footer').hidden = tab === 'settings';
-    const footerPrefix = isCurrent
-      ? t(payload.offline ? 'footer.currentOffline' : 'footer.currentOnline')
-      : t('footer.total');
-    $('footer').textContent = footerPrefix +
-      ' · ' + formatTime(snapshot.generatedAt) + (snapshot.partial ? ' · ' + t('footer.partial') : '');
+    if (isAccount) {
+      const observedAt = currentReport.accountUsage?.value?.observedAt;
+      const observed = observedAt
+        ? new Intl.DateTimeFormat(i18n.intlLocale, { dateStyle:'medium', timeStyle:'short', timeZone:'UTC' })
+          .format(new Date(observedAt)) + ' UTC' : t('overview.account.unavailable');
+      $('footer').textContent = t('footer.account') + ' · ' + observed;
+      $('footer').title = t('overview.account.note');
+    } else {
+      const footerPrefix = isCurrent
+        ? t(payload.offline ? 'footer.currentOffline' : 'footer.currentOnline')
+        : t('footer.total');
+      $('footer').textContent = footerPrefix +
+        ' · ' + formatTime(snapshot.generatedAt) + (snapshot.partial ? ' · ' + t('footer.partial') : '');
+      $('footer').title = snapshot.issues ? t('home.issueCounts', snapshot.issues) : '';
+    }
     appearance.sync();
   }
   function applyLanguage() {
@@ -865,12 +1012,18 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     selectTab(tab);
   }
   $('#period').onchange = render;
+  $('#account-range').onclick = event => {
+    const button = event.target.closest('button[data-account-days]');
+    if (!button) return;
+    accountDays = Number(button.dataset.accountDays);
+    if (usage === 'account') renderAccount();
+  };
   i18n.subscribe(applyLanguage);
   liveQuota.subscribe(() => {
     const merged = mergedReport();
     records.updateLimits?.(merged.limits);
     appearance.setQuota(merged.quota);
-    if (tab === 'overview') records.quotaSnapshot(overviewReport().quota);
+    if (tab === 'overview' && usage !== 'account') records.quotaSnapshot(overviewReport().quota);
     if (tab === 'quota') records.quotas();
     if (studio) schedule();
   });
@@ -989,7 +1142,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
       if (studio) schedule();
     },
     isOpen: () => host.isConnected,
-    state: () => ({ tab, usage, period:$('#period').value, customRange, studio:studio?.state(),
+    state: () => ({ tab, usage, accountDays, period:$('#period').value, customRange, studio:studio?.state(),
       scrollTop: host.scrollTop, preview: appearance.previewState(), versionMode }),
     dispose() {
       document.removeEventListener('visibilitychange', schedule);

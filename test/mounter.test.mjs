@@ -203,3 +203,29 @@ test('real worker returns a usable snapshot without blocking initial injection',
   assert.ok(report.periods.week);
   assert.equal(report.historyState, undefined);
 });
+
+test('account usage can arrive while history is pending without replacing the shell', async () => {
+  const history = Promise.withResolvers(), account = Promise.withResolvers();
+  const payloads = [];
+  const mount = await createSidebarMounter({
+    watch:true, localHomes:async h => [h], readCodexLocale:async () => null,
+    readAccountUsage:() => account.promise, buildReport:() => history.promise,
+    runOnPages:async (_, fn, payload) => {
+      if (fn === installSidebar) payloads.push(payload);
+      return [{ visible:true, upToDate:true }];
+    }
+  });
+  await mount();
+  assert.equal(payloads[0].report.historyState, 'loading');
+  account.resolve({ observedAt:new Date().toISOString(), summary:{ lifetimeTokens:300 } });
+  await new Promise(resolve => setImmediate(resolve));
+  await mount();
+  assert.equal(payloads[1].report.historyState, 'loading');
+  assert.equal(payloads[1].report.accountUsage.value.summary.lifetimeTokens, 300);
+  assert.notEqual(payloads[1].revision, payloads[0].revision);
+  history.resolve({ generatedAt:payloads[0].report.generatedAt });
+  await mount.ready();
+  await mount();
+  assert.equal(payloads[2].report.historyState, undefined);
+  assert.equal(payloads[2].instance, payloads[0].instance);
+});

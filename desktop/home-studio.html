@@ -43,6 +43,12 @@ svg { width:14px; height:14px; flex:none }
 select { width:100%; height:31px; appearance:none; padding:0 28px 0 31px; border-radius:9px;
   border:1px solid var(--line); text-overflow:ellipsis }
 select:hover { background:var(--soft) }
+.source { width:clamp(96px,22%,130px); min-width:0; flex:none }
+.source select { appearance:auto; padding:0 7px }
+.cell[data-unknown],.bar[data-unknown] { outline:1px dashed var(--line); outline-offset:-1px }
+.cell[data-unknown] { background:transparent }
+.month-labels { display:grid; grid-template-columns:repeat(26,minmax(0,1fr)); gap:3px; font-size:9px; color:var(--muted); min-height:12px; margin:0 0 3px; white-space:nowrap; overflow:hidden }
+.month-labels span { overflow:hidden }
 .stats,.quotas { display:grid; gap:6px; grid-template-columns:repeat(3,minmax(0,1fr)) }
 .stats { margin:12px 0 10px }
 .stat { padding:8px 12px; border-radius:9px; background:var(--soft) }
@@ -116,6 +122,11 @@ footer { border-top:1px solid var(--line); padding-top:8px; flex-wrap:wrap }
       <button type="button" data-view="overview"><span data-i18n="nav.overview"></span></button>
       <button type="button" data-view="trend"><span data-i18n="home.trend"></span></button>
     </div>
+    <label class="source"><select id="source" data-i18n-aria="home.sourceAria">
+      <option value="current" data-i18n="home.sourceCurrent"></option>
+      <option value="total" data-i18n="home.sourceTotal"></option>
+      <option value="account" data-i18n="home.sourceAccount"></option>
+    </select></label>
     <label class="project"><select id="project" data-i18n-aria="home.projectFilter"></select></label>
     <div class="segment" role="group" data-i18n-aria="overview.periodAria">
       <button type="button" data-days="0" data-i18n="home.all"></button>
@@ -133,6 +144,7 @@ footer { border-top:1px solid var(--line); padding-top:8px; flex-wrap:wrap }
     </div>
     <button type="button" id="metric"><span></span></button>
   </div>
+  <div class="month-labels" aria-hidden="true"></div>
   <div class="chart" role="group"></div>
   <div class="row axis"><span></span><span></span></div>
   <div class="quotas" data-i18n-aria="overview.quotaSnapshotTitle">

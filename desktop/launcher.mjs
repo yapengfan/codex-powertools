@@ -47,7 +47,17 @@ async function main() {
     watchdog = setTimeout(() => failed('新版启动或挂载超时'), ms);
   }
   if (state.previous) deadline(60000);
+  let readinessPublished = false;
   const health = phase => {
+    // The worker has initialized and reached its actual polling loop. Waiting
+    // for a desktop window is a valid daemon state, not a UI attachment claim.
+    if (process.platform === 'win32' && !readinessPublished &&
+        ['waiting', 'attaching', 'attached'].includes(phase)) {
+      writeJson(path.join(root, 'daemon-ready.json'), {
+        pid: process.pid, release: state.active, readyAt: Date.now(), phase
+      });
+      readinessPublished = true;
+    }
     if (!validating) return;
     if (phase === 'attached') {
       clearTimeout(watchdog);

@@ -19,8 +19,13 @@ import {
   describeWindowsTarget,
   discoverWindowsCodexTarget,
   queryWindowsAutostart,
+  readWindowsAutostartSnapshot,
+  isWindowsDaemonReady,
   readWindowsSupervisorState,
   registerWindowsAutostart,
+  removeLegacyWindowsAutostartTask,
+  restoreWindowsAutostart,
+  startWindowsAutostartScript,
   startWindowsSupervisor,
   stopWindowsSupervisor,
   unregisterWindowsAutostart
@@ -151,7 +156,7 @@ async function bootoutAndWait(serviceTarget, timeoutMs = 5000) {
   return !(await isAgentLoaded(serviceTarget));
 }
 
-export async function prepareInstall(root, source) {
+export async function prepareInstall(root, source, { preservePrevious = false } = {}) {
   const bytes = await pack(source);
   const { version } = JSON.parse(await readFile(path.join(source, 'package.json')));
   versionParts(version);
@@ -165,13 +170,30 @@ export async function prepareInstall(root, source) {
   if (temporarySupervisor) await copyFile(supervisorSource, temporarySupervisor);
   const publicKey = path.join(source, 'release.pub');
   return async () => {
-    if (await fileExists(publicKey)) await copyFile(publicKey, path.join(root, 'release.pub'));
-    await rename(temporary, launcher);
-    if (temporarySupervisor) await rename(temporarySupervisor, supervisor);
-    const boot = path.join(root, 'boot.json');
-    const state = { active, previous: null, started: false, restartPid: null, deferred: false, staged: null, available: null, lastCheck: 0, notice: '' };
-    if (await fileExists(boot)) bootStore(root).save(state);
-    else writeJson(boot, state);
+    try {
+      if (await fileExists(publicKey)) await copyFile(publicKey, path.join(root, 'release.pub'));
+      await rename(temporary, launcher);
+      if (temporarySupervisor) await rename(temporarySupervisor, supervisor);
+      const boot = path.join(root, 'boot.json');
+      const previousState = preservePrevious && await fileExists(boot) ? bootStore(root).read() : null;
+      const state = {
+        active,
+        previous: previousState?.active ?? null,
+        started: false,
+        restartPid: null,
+        deferred: false,
+        staged: null,
+        available: null,
+        lastCheck: 0,
+        notice: ''
+      };
+      if (await fileExists(boot)) bootStore(root).save(state);
+      else writeJson(boot, state);
+      return active;
+    } finally {
+      await rm(temporary, { force:true }).catch(() => {});
+      if (temporarySupervisor) await rm(temporarySupervisor, { force:true }).catch(() => {});
+    }
   };
 }
 
@@ -273,6 +295,128 @@ async function installMacAgent(values, port, homePath) {
   console.log('以后直接照常打开 Codex 即可，Powertools 会自动无感接入。');
 }
 
+async function readOptionalFile(filePath) {
+  try {
+    return await readFile(filePath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function restoreSnapshotFile(filePath, contents) {
+  if (contents === null) {
+    await rm(filePath, { force:true });
+    return;
+  }
+  await mkdir(path.dirname(filePath), { recursive:true });
+  const temporary = filePath + '.rollback.' + randomUUID();
+  try {
+    await writeFile(temporary, contents);
+    await rename(temporary, filePath);
+  } catch (error) {
+    await rm(temporary, { force:true }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Upgrade the Windows runtime as a transaction. The previous runtime files,
+ * boot state, startup script and exact Run registry command are restored if
+ * activation, autostart registration or startup verification fails.
+ */
+export async function runWindowsInstallTransaction({
+  runtimeRoot,
+  startScriptPath,
+  autostartName = WIN32_AUTOSTART_NAME,
+  activate,
+  registerAutostart,
+  startSupervisor,
+  stopSupervisor,
+  readSupervisorState,
+  readAutostart,
+  restoreAutostart,
+  launchPrevious,
+  removeLegacyTask = async () => {}
+}) {
+  const files = [
+    path.join(runtimeRoot, 'launcher.mjs'),
+    path.join(runtimeRoot, 'supervisor.mjs'),
+    startScriptPath,
+    path.join(runtimeRoot, 'boot.json'),
+    path.join(runtimeRoot, 'release.pub')
+  ];
+  const snapshot = new Map();
+  for (const file of files) snapshot.set(file, await readOptionalFile(file));
+  const previousState = await readSupervisorState(runtimeRoot);
+  const previousAutostart = await readAutostart(autostartName);
+
+  if (!await stopSupervisor(runtimeRoot)) {
+    throw Error('旧版守护尚未退出；未修改安装文件');
+  }
+
+  try {
+    const expectedRelease = await activate();
+    if (typeof expectedRelease !== 'string' || !expectedRelease) throw Error('缺少新版本标识');
+    await registerAutostart();
+    const state = await startSupervisor(expectedRelease);
+    if (!isWindowsDaemonReady(state, expectedRelease)) throw Error('Windows 目标版本后台守护未报告就绪');
+    await removeLegacyTask(autostartName);
+    return state;
+  } catch (installError) {
+    const rollbackErrors = [];
+    let newStopped = false;
+    try {
+      newStopped = await stopSupervisor(runtimeRoot);
+      if (!newStopped) rollbackErrors.push('新版守护未能停止');
+    } catch (error) {
+      rollbackErrors.push('停止新版守护失败：' + error.message);
+    }
+
+    let runtimeRestored = newStopped;
+    if (newStopped) {
+      for (const [file, contents] of snapshot) {
+        try {
+          await restoreSnapshotFile(file, contents);
+        } catch (error) {
+          runtimeRestored = false;
+          rollbackErrors.push('恢复文件失败（' + path.basename(file) + '）：' + error.message);
+        }
+      }
+    }
+
+    try {
+      await restoreAutostart(autostartName, previousAutostart);
+    } catch (error) {
+      rollbackErrors.push('恢复开机自启失败：' + error.message);
+    }
+
+    if (previousState?.running) {
+      if (!runtimeRestored) {
+        rollbackErrors.push('旧版运行文件未完整恢复，未尝试启动旧守护');
+      } else {
+        try {
+          const oldBoot = snapshot.get(path.join(runtimeRoot, 'boot.json'));
+          const expectedRelease = oldBoot ? JSON.parse(oldBoot.toString('utf8')).active : null;
+          // Always attempt to restart the restored service. Legacy launchers
+          // without the readiness protocol cannot be reported as verified.
+          const restored = await launchPrevious(startScriptPath, runtimeRoot, expectedRelease);
+          if (!isWindowsDaemonReady(restored, expectedRelease)) {
+            throw Error('旧版文件已恢复，但旧版守护未报告可验证的版本就绪状态');
+          }
+        } catch (error) {
+          rollbackErrors.push('重新启动旧版失败：' + error.message);
+        }
+      }
+    }
+
+    if (rollbackErrors.length) {
+      throw Error('安装失败：' + installError.message + '；自动回滚不完整：' + rollbackErrors.join('；'), { cause:installError });
+    }
+    throw Error('安装失败，已恢复上一版本：' + installError.message, { cause:installError });
+  }
+}
+
 async function installWindowsAgent(values, port, homePath) {
   const runtimeRoot = defaultRuntimeRoot();
   const target = await discoverWindowsCodexTarget(values.app);
@@ -282,7 +426,7 @@ async function installWindowsAgent(values, port, homePath) {
       : '未自动找到 Codex / ChatGPT Windows 桌面应用。请先安装客户端，或通过 --app 指定 .exe 路径或 MSIX 包名。');
   }
 
-  const activate = await prepareInstall(runtimeRoot, fileURLToPath(new URL('../', import.meta.url)));
+  const activate = await prepareInstall(runtimeRoot, fileURLToPath(new URL('../', import.meta.url)), { preservePrevious:true });
   const supervisorPath = path.join(runtimeRoot, 'supervisor.mjs');
   const startScriptPath = path.join(runtimeRoot, 'start-agent.ps1');
   const logPath = defaultLogPath();
@@ -295,27 +439,38 @@ async function installWindowsAgent(values, port, homePath) {
   if (homePath) daemonArgs.push('--home', homePath);
 
   await mkdir(path.dirname(logPath), { recursive: true });
-  if (!await stopWindowsSupervisor(runtimeRoot)) {
-    throw Error('旧版守护尚未退出');
-  }
-
-  await activate();
-  await registerWindowsAutostart({
-    name: WIN32_AUTOSTART_NAME,
-    startScriptPath,
-    nodePath,
-    supervisorPath,
-    daemonArgs
-  });
-
-  const state = await startWindowsSupervisor({
-    nodePath,
-    supervisorPath,
-    daemonArgs,
-    runtimeRoot
-  });
-  if (!state.running) {
-    throw Error(`Windows 后台守护启动未生效，请检查日志：${logPath}`);
+  try {
+    await runWindowsInstallTransaction({
+      runtimeRoot,
+      startScriptPath,
+      autostartName: WIN32_AUTOSTART_NAME,
+      activate,
+      stopSupervisor: stopWindowsSupervisor,
+      readSupervisorState: readWindowsSupervisorState,
+      readAutostart: readWindowsAutostartSnapshot,
+      restoreAutostart: restoreWindowsAutostart,
+      registerAutostart: () => registerWindowsAutostart({
+        name: WIN32_AUTOSTART_NAME,
+        startScriptPath,
+        nodePath,
+        supervisorPath,
+        daemonArgs,
+        removeLegacyTask: false
+      }),
+      startSupervisor: expectedRelease => startWindowsSupervisor({
+        nodePath,
+        supervisorPath,
+        daemonArgs,
+        runtimeRoot,
+        expectedRelease
+      }),
+      launchPrevious: (_script, _root, expectedRelease) => startWindowsAutostartScript({
+        startScriptPath, runtimeRoot, expectedRelease
+      }),
+      removeLegacyTask: removeLegacyWindowsAutostartTask
+    });
+  } catch (error) {
+    throw Error(error.message + '；日志文件：' + logPath, { cause:error });
   }
 
   console.log('已安装并启动 Codex Powertools 后台守护');

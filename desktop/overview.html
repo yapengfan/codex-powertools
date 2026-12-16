@@ -336,6 +336,30 @@ input[type=search]:focus-visible {outline:0}
 @container(max-width:700px){main{--header-top-gap:14px;padding:var(--header-top-gap) 16px 24px}.option{align-items:flex-start}.palettes{max-width:100%}.sectionhead{gap:6px}}
 @container(max-width:780px){.breakdown{grid-template-columns:minmax(0,1fr);row-gap:0}}
 @container(max-width:380px){.model-content{flex-wrap:wrap}.model-content .items{flex-basis:100%}}
+
+/* Account analytics uses only the aggregate and daily buckets returned by App Server. */
+#account-report .account-status { color:var(--muted); font-size:12px }
+#account-report .account-stats { margin:14px 0 }
+#account-report .account-calendar-scroll { overflow-x:auto; padding:4px 0 8px }
+#account-calendar { display:grid; grid-auto-flow:column; grid-template-rows:repeat(7,14px); grid-auto-columns:14px; gap:4px; width:max-content; min-width:100% }
+.account-cell { width:14px; height:14px; border-radius:3px; background:var(--raised) }
+.account-cell[data-level="1"] { background:color-mix(in srgb,var(--blue) 22%,var(--raised)) }
+.account-cell[data-level="2"] { background:color-mix(in srgb,var(--blue) 42%,var(--raised)) }
+.account-cell[data-level="3"] { background:color-mix(in srgb,var(--blue) 62%,var(--raised)) }
+.account-cell[data-level="4"] { background:color-mix(in srgb,var(--blue) 82%,var(--raised)) }
+.account-cell[data-level="5"] { background:var(--blue) }
+.account-cell[data-unknown] { background:transparent; outline:1px dashed var(--line); outline-offset:-1px }
+.account-axis { display:flex; justify-content:space-between; gap:12px; margin-top:7px; color:var(--muted); font-size:11px }
+#account-trend { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); align-items:end; gap:4px; height:120px; margin-top:12px; border-bottom:1px solid var(--line); background:repeating-linear-gradient(to top,transparent 0 calc(33.333% - 1px),var(--line) calc(33.333% - 1px) 33.333%) }
+.account-bar { display:block; width:min(100%,24px); min-height:2px; margin:auto auto 0; border-radius:4px 4px 0 0; background:var(--blue) }
+.account-bar[data-empty] { background:var(--idle) }
+.account-bar[data-unknown] { outline:1px dashed var(--line); outline-offset:-1px }
+.account-table-wrap { max-height:380px; overflow:auto }
+.account-table { width:100%; border-collapse:collapse; font-size:12px }
+.account-table th,.account-table td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:start }
+.account-table th:nth-child(2),.account-table td:nth-child(2),.account-table th:last-child,.account-table td:last-child { text-align:end }
+.account-note { display:block; margin-top:12px; color:var(--muted); font-size:11px; line-height:1.5 }
+@container (max-width:580px) { #account-report .account-stats { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 </style>
 <main aria-label="Codex Powertools">
   <header><div class="brand"><span class="brand-icon"></span><h1 tabindex="-1">Codex Powertools</h1></div>
@@ -346,6 +370,7 @@ input[type=search]:focus-visible {outline:0}
       <div class="usage-modes segmented" role="group" aria-label="用量统计范围" data-i18n-aria="overview.usageScopeAria">
         <button type="button" data-usage="current" aria-controls="usage-report">当前在线用量</button>
         <button type="button" data-usage="total" aria-controls="usage-report" data-i18n="overview.usageTotal">本机总用量</button>
+        <button type="button" data-usage="account" aria-controls="account-report" data-i18n="overview.usageAccount">账户总用量</button>
       </div>
       <select id="period" aria-label="统计时段" data-i18n-aria="overview.periodAria"><option value="quotaWeek" hidden data-i18n="overview.period.quotaWeek">本轮周额度</option><option value="today" data-i18n="overview.period.today">今天</option><option value="rolling" data-i18n="overview.period.rolling">近 24 小时</option><option value="week" selected data-i18n="overview.period.week">本周</option><option value="month" data-i18n="overview.period.month">本月</option><option value="last30" data-i18n="overview.period.last30">近 30 天</option><option value="custom" data-i18n="overview.period.custom">自定义</option></select>
       <small id="dates"></small>
@@ -360,6 +385,12 @@ input[type=search]:focus-visible {outline:0}
         <div class="date-weekdays" aria-hidden="true"><small>一</small><small>二</small><small>三</small><small>四</small><small>五</small><small>六</small><small>日</small></div>
         <div class="date-days" role="group" aria-label="选择日期" data-i18n-aria="overview.selectDateAria"></div>
         <output></output>
+      </div>
+      <div id="account-range" class="segmented" role="group" aria-label="账户统计时段" data-i18n-aria="overview.account.rangeAria" hidden>
+        <button type="button" data-account-days="0" data-i18n="overview.account.all">累计</button>
+        <button type="button" data-account-days="90" data-i18n="overview.account.last90">90 天</button>
+        <button type="button" data-account-days="30" data-i18n="overview.account.last30">30 天</button>
+        <button type="button" data-account-days="7" data-i18n="overview.account.last7">7 天</button>
       </div>
     </div>
     <section id="usage-report" aria-label="用量统计" data-i18n-aria="overview.usageReportAria">
@@ -388,6 +419,37 @@ input[type=search]:focus-visible {outline:0}
     </div>
     <article id="project-usage"><div class="sectionhead"><h2 data-i18n="overview.projectsTitle">项目用量</h2><small data-i18n="overview.sortedByTokens">按 Tokens 排序</small></div><ul class="project-legend" aria-label="模型配色" data-i18n-aria="overview.projectLegendAria" hidden></ul><div class="items"></div></article>
     <article id="model-stats"><div class="sectionhead"><h2 data-i18n="overview.modelStatsTitle">模型数据</h2></div><div class="table-wrap"><table><thead><tr><th data-i18n="table.model">模型</th><th class="numeric" data-i18n="table.requests">请求次数</th><th class="numeric" data-i18n="table.input">输入</th><th class="numeric" data-i18n="table.cacheHit">缓存命中</th><th class="numeric" data-i18n="table.output">输出</th><th class="numeric" data-i18n="table.totalTokens">总 Tokens</th></tr></thead><tbody></tbody></table></div></article>
+    </section>
+    <section id="account-report" aria-label="账户用量分析" hidden>
+      <div class="sectionhead">
+        <h2 data-i18n="overview.account.title">账户用量分析</h2>
+        <small id="account-status" class="account-status"></small>
+      </div>
+      <div id="account-stats" class="grid account-stats"></div>
+      <article>
+        <div class="sectionhead heat-heading">
+          <h2 data-i18n="overview.account.timeline">每日 Token 用量</h2>
+          <small id="account-coverage"></small>
+        </div>
+        <div class="account-calendar-scroll"><div id="account-calendar" role="group" aria-label="账户每日 Token 用量"></div></div>
+        <div class="account-axis"><span id="account-start"></span><span id="account-end"></span></div>
+        <div class="sectionhead" style="margin-top:20px"><h2 data-i18n="overview.account.trend">Token 趋势</h2></div>
+        <div id="account-trend" role="group" aria-label="账户 Token 趋势"></div>
+        <div class="account-axis"><span id="account-trend-start"></span><span id="account-trend-end"></span></div>
+      </article>
+      <article>
+        <div class="sectionhead">
+          <h2 data-i18n="overview.account.daily">每日已报告用量</h2>
+          <small id="account-day-count"></small>
+        </div>
+        <div class="account-table-wrap">
+          <table class="account-table">
+            <thead><tr><th data-i18n="overview.account.date">日期（UTC）</th><th data-i18n="overview.account.tokens">Tokens</th><th data-i18n="overview.account.status">状态</th></tr></thead>
+            <tbody id="account-daily"></tbody>
+          </table>
+        </div>
+      </article>
+      <small id="account-note" class="account-note" data-i18n="overview.account.note"></small>
     </section>
   </section>
   <section id="requests" aria-label="请求记录" data-i18n-aria="requests.sectionAria" hidden>

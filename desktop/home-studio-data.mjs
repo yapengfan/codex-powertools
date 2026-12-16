@@ -1,6 +1,77 @@
 // Injected as a standalone function. The full history is in days, while
 // report.requests only covers recent, individually identified responses.
-export function homeStudioData(report, { days = 0, project = '' } = {}) {
+export function homeStudioData(report, { days = 0, project = '', source = 'current' } = {}) {
+  if (source === 'account') {
+    const snapshot = report.accountUsage;
+    const value = snapshot?.value;
+    const now = Date.parse(report.generatedAt);
+    const unit = 86_400_000;
+    const today = Math.floor(now / unit);
+    const rows = new Map();
+    for (const row of value?.daily ?? []) {
+      const age = today - Math.floor(Date.parse(row.date + 'T00:00:00Z') / unit);
+      if (Number.isInteger(age) && age >= 0) rows.set(age, row.tokens);
+    }
+    const oldest = Math.max(0, ...rows.keys());
+    const span = days || oldest + 1;
+    const at = age => (today - age) * unit;
+    const selected = [...rows].filter(([age]) => age < span);
+    const heatmap = Array.from({length:182}, (_,i) => {
+      const age = 181 - i;
+      return { start:at(age), tokens:rows.get(age) ?? null, responses:null, unknown:!rows.has(age) };
+    });
+    const step = Math.ceil(span / 30);
+    const trend = Array.from({length:Math.ceil(span / step)}, (_,i) => ({
+      start:at(span-i*step-1), end:at(Math.max(0,span-(i+1)*step)),
+      tokens:null, responses:null, count:0, unknown:true
+    }));
+    for (const [age,tokens] of selected) {
+      const bin = trend[Math.floor((span-1-age)/step)];
+      bin.tokens = (bin.tokens ?? 0) + tokens;
+      bin.count++;
+    }
+    for (const bin of trend) {
+      bin.unknown = bin.count !== Math.round((bin.end-bin.start)/unit)+1;
+    }
+    // Keep reported buckets distinct from calendar dates with no returned row.
+    // The latter remain unknown rather than being silently converted to zero.
+    const timelineSpan = Math.min(span, 365);
+    const accountTimeline = Array.from({length:timelineSpan}, (_,i) => {
+      const age = timelineSpan - 1 - i;
+      return {
+        date:new Date(at(age)).toISOString().slice(0,10),
+        tokens:rows.has(age) ? rows.get(age) : null,
+        unknown:!rows.has(age)
+      };
+    });
+    const accountDaily = selected.map(([age,tokens]) => ({
+      date:new Date(at(age)).toISOString().slice(0,10), tokens
+    })).sort((a,b) => a.date.localeCompare(b.date));
+    const allAges = [...rows.keys()];
+    const accountCoverageStart = allAges.length
+      ? new Date(at(Math.max(...allAges))).toISOString().slice(0,10) : null;
+    const accountCoverageEnd = allAges.length
+      ? new Date(at(Math.min(...allAges))).toISOString().slice(0,10) : null;
+    const accountDailySum = selected.length
+      ? selected.reduce((sum,[,tokens]) => sum + tokens,0) : null;
+    const summary = value?.summary;
+    // Lifetime values are authoritative for their own scope. Filtered totals
+    // are sums of explicitly reported buckets, not invented zeros.
+    return {
+      projects:[], tokens:days ? (selected.length ? selected.reduce((s,[,n])=>s+n,0) : null) : summary?.lifetimeTokens ?? null,
+      activeDays:value ? selected.filter(([,n])=>n>0).length : null,
+      peakDailyTokens:summary?.peakDailyTokens ?? null,
+      longestRunningTurnSec:summary?.longestRunningTurnSec ?? null,
+      currentStreakDays:summary?.currentStreakDays ?? null,
+      longestStreakDays:summary?.longestStreakDays ?? null,
+      heatmap, trend, accountState:snapshot?.state ?? 'unavailable',
+      accountObservedAt:value?.observedAt ?? null, accountLatestDate:value?.latestDate ?? null,
+      accountReconciled:value?.dailySumMatchesLifetime ?? false,
+      accountDaily, accountTimeline, accountDailySum,
+      accountReportedDays:selected.length, accountCoverageStart, accountCoverageEnd,
+      accountLifetimeReportedDays:rows.size
+    };
+  }
   const now = new Date(report.generatedAt);
   // Compare local calendar dates, including across 23- and 25-hour days.
   const ordinal = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;

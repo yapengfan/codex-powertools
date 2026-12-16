@@ -106,6 +106,49 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   assert.match(await stat('responses'), /^10,/);
   assert.match(await home.locator('[data-window="300"] b').innerText(), /12% left at sample/);
   assert.match(await home.locator('[data-window="10080"] time').innerText(), /No snapshot/);
+  await home.locator('#source').selectOption('total');
+  assert.doesNotMatch(await stat('responses'), /^10,/);
+  // Simulate an account response without ever calling the real service.
+  const observed = new Date(Date.now() + 120000).toISOString();
+  const yesterday = new Date(Date.parse(observed)-86400000).toISOString().slice(0,10);
+  const accountReport = mockReport(new Date(observed));
+  accountReport.accountUsage = {state:'live',value:{
+    observedAt:observed, latestDate:yesterday, dailySumMatchesLifetime:true,
+    summary:{lifetimeTokens:300,peakDailyTokens:300,longestRunningTurnSec:100,currentStreakDays:1,longestStreakDays:2},
+    daily:[{date:yesterday,tokens:300}]
+  }};
+  await page.evaluate(current => {
+    const old = window[Symbol.for('codex-powertools.sidebar')];
+    old.update(current,current);
+  }, accountReport);
+  await settled();
+  await home.locator('#source').selectOption('account');
+  await home.locator('button[data-days="0"]').click();
+  assert.equal(await stat('tokens'),'300');
+  assert.equal(await stat('longestRunningTurnSec'),'00:01:40');
+  assert.equal(await home.locator('#project').isVisible(),false);
+  assert.equal(await home.locator('#metric').isVisible(),false);
+  await overview.click();
+  assert.equal(await home.locator('.cell[data-unknown]').count(),181);
+  assert.match(await home.locator('.cell').last().getAttribute('aria-label'),/Not reported/);
+  assert.ok(await home.locator('.month-labels span').count() >= 5);
+  assert.match(await home.locator('#snapshot').innerText(),/Account · UTC/);
+  await home.locator('#dashboard').click();
+  await report.locator('#account-report').waitFor({ state:'visible' });
+  await detached();
+  assert.match(await report.locator('#account-stats').innerText(),/300/);
+  assert.equal(await report.locator('#account-calendar .account-cell').count(),2);
+  assert.equal(await report.locator('#account-daily tr').count(),1);
+  assert.equal(await report.locator('[data-tab="requests"]').isVisible(),false);
+  await report.locator('[data-account-days="7"]').click();
+  assert.equal(await report.locator('#account-calendar .account-cell').count(),7);
+  await report.locator('[data-usage="total"]').click();
+  await report.locator('#usage-report').waitFor({ state:'visible' });
+  await entry.click();
+  await home.waitFor();
+  await home.locator('#source').selectOption('current');
+  assert.equal(await home.locator('#project').inputValue(),'Atlas');
+  await home.locator('button[data-days="30"]').click();
   await overview.click();
   await home.locator('.cell').last().focus();
   await page.keyboard.press('ArrowLeft');

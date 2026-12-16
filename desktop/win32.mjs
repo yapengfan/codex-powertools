@@ -726,16 +726,67 @@ export async function findWindowsRuntimePids(runtimeRoot, { runPowerShellImpl = 
   }
 }
 
-export async function readWindowsSupervisorState(runtimeRoot) {
+export async function readWindowsSupervisorState(runtimeRoot, { isAlive = isProcessAlive } = {}) {
   const pidFile = path.join(runtimeRoot, 'supervisor.pid');
   try {
     const state = JSON.parse(await readFile(pidFile, 'utf8'));
-    const supervisorAlive = isProcessAlive(state.supervisorPid);
-    const childAlive = isProcessAlive(state.childPid);
-    return { ...state, supervisorAlive, childAlive, running: supervisorAlive || childAlive };
+    let ready = false, readyRelease = null;
+    try {
+      const marker = JSON.parse(await readFile(path.join(runtimeRoot, 'daemon-ready.json'), 'utf8'));
+      const boot = JSON.parse(await readFile(path.join(runtimeRoot, 'boot.json'), 'utf8'));
+      const current = JSON.parse(await readFile(pidFile, 'utf8'));
+      ready = Number.isInteger(state.childPid) && state.childPid > 0 &&
+        marker.pid === state.childPid &&
+        current.childPid === state.childPid && current.supervisorPid === state.supervisorPid &&
+        current.startedAt === state.startedAt &&
+        Number.isFinite(state.startedAt) && Number.isFinite(marker.readyAt) &&
+        marker.readyAt >= state.startedAt &&
+        typeof marker.release === 'string' && marker.release.length > 0 &&
+        marker.release === boot.active &&
+        ['waiting', 'attaching', 'attached'].includes(marker.phase);
+      if (ready) readyRelease = marker.release;
+    } catch { /* Missing, malformed, or legacy readiness marker: not ready. */ }
+    const supervisorAlive = isAlive(state.supervisorPid);
+    const childAlive = isAlive(state.childPid);
+    ready = ready && supervisorAlive && childAlive;
+    return { ...state, supervisorAlive, childAlive, running: supervisorAlive || childAlive,
+      ready, readyRelease:ready ? readyRelease : null };
   } catch {
-    return { supervisorPid: null, childPid: null, supervisorAlive: false, childAlive: false, running: false };
+    return { supervisorPid: null, childPid: null, supervisorAlive: false, childAlive: false,
+      running: false, ready: false, readyRelease: null };
   }
+}
+
+export function isWindowsDaemonReady(state, expectedRelease) {
+  return typeof expectedRelease === 'string' && expectedRelease.length > 0 &&
+    state?.ready === true && state.supervisorAlive === true && state.childAlive === true &&
+    state.readyRelease === expectedRelease;
+}
+
+export async function waitForWindowsDaemonReady(runtimeRoot, {
+  expectedRelease,
+  startedAfter = 0,
+  supervisorPid,
+  readStateImpl = readWindowsSupervisorState,
+  delayImpl = delay,
+  checkSpawn = () => {},
+  attempts = 300
+} = {}) {
+  const matches = state => isWindowsDaemonReady(state, expectedRelease) &&
+    Number.isFinite(state.startedAt) && state.startedAt >= startedAfter &&
+    (supervisorPid == null || state.supervisorPid === supervisorPid);
+  let state;
+  for (let i = 0; i < attempts; i++) {
+    checkSpawn();
+    state = await readStateImpl(runtimeRoot);
+    if (matches(state)) return state;
+    await delayImpl(150);
+  }
+  checkSpawn();
+  state = await readStateImpl(runtimeRoot);
+  // Preserve liveness diagnostics but do not let a different or stale worker
+  // satisfy the transaction's readiness check.
+  return matches(state) ? state : { ...state, ready:false, readyRelease:null };
 }
 
 export async function stopWindowsSupervisor(runtimeRoot, timeoutMs = 6000, options = {}) {
@@ -774,9 +825,12 @@ export async function stopWindowsSupervisor(runtimeRoot, timeoutMs = 6000, optio
   }
 
   const stillAlive = pids.some(pid => isAliveImpl(pid));
-  await rm(path.join(runtimeRoot, 'supervisor.pid'), { force: true }).catch(() => {});
-  await rm(path.join(runtimeRoot, 'supervisor.lock'), { force: true }).catch(() => {});
-  await rm(stopFile, { force: true }).catch(() => {});
+  if (!stillAlive) {
+    await rm(path.join(runtimeRoot, 'supervisor.pid'), { force: true }).catch(() => {});
+    await rm(path.join(runtimeRoot, 'supervisor.lock'), { force: true }).catch(() => {});
+    await rm(path.join(runtimeRoot, 'daemon-ready.json'), { force: true }).catch(() => {});
+    await rm(stopFile, { force: true }).catch(() => {});
+  }
   return !stillAlive;
 }
 
@@ -788,19 +842,36 @@ Set-ItemProperty -Path $key -Name $env:PT_RUN_NAME -Value $env:PT_RUN_CMD -Type 
 `;
 
 const REMOVE_RUN_ENTRY_SCRIPT = `
-$ErrorActionPreference = 'SilentlyContinue'
-$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-if (Test-Path $key) { Remove-ItemProperty -Path $key -Name $env:PT_RUN_NAME -ErrorAction SilentlyContinue }
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run', $true)
+if ($null -eq $key) { exit 0 }
+try {
+  # DeleteValue(..., false) treats a missing value as success, not an access error.
+  $key.DeleteValue($env:PT_RUN_NAME, $false)
+} finally {
+  $key.Dispose()
+}
+exit 0
 `;
 
 const QUERY_RUN_ENTRY_SCRIPT = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ErrorActionPreference = 'SilentlyContinue'
-$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-$props = Get-ItemProperty -Path $key -Name $env:PT_RUN_NAME -ErrorAction SilentlyContinue
-if ($props -and $null -ne $props.($env:PT_RUN_NAME)) {
-  [Console]::Out.Write([string]$props.($env:PT_RUN_NAME))
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run', $false)
+if ($null -eq $key) { exit 0 }
+try {
+  $command = $key.GetValue($env:PT_RUN_NAME, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if ($null -ne $command) {
+    # The installer writes REG_SZ; do not silently coerce unsupported values.
+    if ($key.GetValueKind($env:PT_RUN_NAME) -ne [Microsoft.Win32.RegistryValueKind]::String -or $command -isnot [string] -or $command.Length -eq 0) {
+      throw 'Unexpected or empty autostart registry value; refusing to overwrite it'
+    }
+    [Console]::Out.Write($command)
+  }
+} finally {
+  $key.Dispose()
 }
+exit 0
 `;
 
 export async function registerWindowsAutostart({
@@ -808,18 +879,17 @@ export async function registerWindowsAutostart({
   startScriptPath,
   nodePath,
   supervisorPath,
-  daemonArgs = []
+  daemonArgs = [],
+  removeLegacyTask = true
 }) {
   await mkdir(path.dirname(startScriptPath), { recursive: true });
   const scriptContent = buildWindowsStartScript({ nodePath, supervisorPath, daemonArgs });
   await writeFile(startScriptPath, encodeUtf8WithBom(scriptContent));
   const command = buildWindowsAutostartCommand(startScriptPath);
-  await runPowerShell(SET_RUN_ENTRY_SCRIPT, {
-    PT_RUN_NAME: name,
-    PT_RUN_CMD: command
-  });
-  // Best-effort cleanup of any legacy scheduled task from earlier builds.
-  await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide: true }).catch(() => {});
+  await setWindowsAutostartCommand(name, command);
+  const registered = await readWindowsAutostartSnapshot(name);
+  if (registered.command !== command) throw Error('开机自启注册表值验证失败');
+  if (removeLegacyTask) await removeLegacyWindowsAutostartTask(name);
   return { key: WIN32_RUN_REG_KEY, name, command };
 }
 
@@ -828,35 +898,88 @@ export async function unregisterWindowsAutostart(name = WIN32_AUTOSTART_NAME) {
   await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide: true }).catch(() => {});
 }
 
+export async function readWindowsAutostartSnapshot(name = WIN32_AUTOSTART_NAME) {
+  const stdout = await runPowerShell(QUERY_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
+  const command = String(stdout ?? '');
+  return { registered: command.length > 0, command };
+}
+
 export async function queryWindowsAutostart(name = WIN32_AUTOSTART_NAME) {
   try {
-    const stdout = await runPowerShell(QUERY_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
-    const command = stdout.trim();
-    return { registered: Boolean(command), command };
+    return await readWindowsAutostartSnapshot(name);
   } catch {
     return { registered: false, command: '' };
   }
+}
+
+async function setWindowsAutostartCommand(name, command) {
+  await runPowerShell(SET_RUN_ENTRY_SCRIPT, {
+    PT_RUN_NAME: name,
+    PT_RUN_CMD: command
+  });
+}
+
+export async function restoreWindowsAutostart(name = WIN32_AUTOSTART_NAME, previous = {}) {
+  const command = previous?.registered ? String(previous.command ?? '') : '';
+  if (previous?.registered && !command) throw Error('缺少原开机自启命令，无法安全恢复');
+  if (command) await setWindowsAutostartCommand(name, command);
+  else await runPowerShell(REMOVE_RUN_ENTRY_SCRIPT, { PT_RUN_NAME: name });
+  const restored = await readWindowsAutostartSnapshot(name);
+  if (restored.command !== command) throw Error('开机自启注册表值恢复校验失败');
+  return restored;
+}
+
+export async function removeLegacyWindowsAutostartTask(name = WIN32_AUTOSTART_NAME) {
+  await execFileAsync('schtasks.exe', ['/Delete', '/TN', name, '/F'], { windowsHide:true }).catch(() => {});
+}
+
+export async function startWindowsAutostartScript(options = {}) {
+  const {
+    startScriptPath,
+    runtimeRoot,
+    expectedRelease,
+    execFileImpl = execFileAsync,
+    readStateImpl = readWindowsSupervisorState,
+    delayImpl = delay,
+    clearReadyImpl = root => rm(path.join(root, 'daemon-ready.json'), { force:true }),
+    now = Date.now,
+    attempts = 300
+  } = options;
+  if (!startScriptPath || !runtimeRoot) throw Error('缺少旧版启动脚本或运行目录');
+  await clearReadyImpl(runtimeRoot);
+  const startedAfter = now();
+  await execFileImpl('powershell.exe', [
+    '-NoProfile','-NonInteractive','-NoLogo','-ExecutionPolicy','Bypass','-File',startScriptPath
+  ], { timeout:15000, maxBuffer:4 * 1024 * 1024, windowsHide:true });
+  return waitForWindowsDaemonReady(runtimeRoot, {
+    expectedRelease, startedAfter, readStateImpl, delayImpl, attempts
+  });
 }
 
 export async function startWindowsSupervisor({
   nodePath,
   supervisorPath,
   daemonArgs = [],
-  runtimeRoot
+  runtimeRoot,
+  expectedRelease
 }) {
   await rm(path.join(runtimeRoot, 'stop.signal'), { force: true }).catch(() => {});
+  await rm(path.join(runtimeRoot, 'daemon-ready.json'), { force: true });
+  const startedAfter = Date.now();
   const child = spawn(nodePath, [supervisorPath, ...daemonArgs], {
     cwd: runtimeRoot,
     detached: true,
     stdio: 'ignore',
     windowsHide: true
   });
+  let spawnError;
+  child.once('error', error => { spawnError = error; });
   child.unref();
 
-  for (let i = 0; i < 20; i++) {
-    const state = await readWindowsSupervisorState(runtimeRoot);
-    if (state.running) return state;
-    await delay(150);
-  }
-  return readWindowsSupervisorState(runtimeRoot);
+  return waitForWindowsDaemonReady(runtimeRoot, {
+    expectedRelease, startedAfter, supervisorPid:child.pid,
+    checkSpawn:() => {
+      if (spawnError) throw Error('Windows 后台守护启动失败：' + spawnError.message);
+    }
+  });
 }

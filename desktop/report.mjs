@@ -68,5 +68,5 @@ export async function buildReport({ home, homes, now = new Date(), cache } = {})
   }
   return { quota, limits: [...limits.values()].sort((a,b) => Date.parse(b.at) - Date.parse(a.at)),
     generatedAt: result.generatedAt, periods, days, activityEvents:activityEvents.sort((a,b) => a[0] - b[0]), requests: requests.reverse(),
-    threads: Object.fromEntries(threads), partial: Object.values(result.issues).some(Boolean) };
+    threads: Object.fromEntries(threads), issues: result.issues, partial: Object.values(result.issues).some(Boolean) };
 }

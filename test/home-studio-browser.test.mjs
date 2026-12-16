@@ -121,7 +121,7 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   await detached();
   assert.match(await report.locator('#account-stats').innerText(),/300/);
   assert.equal(await report.locator('#account-calendar .account-cell').count(),2);
-  assert.equal(await report.locator('#account-daily tbody tr').count(),1);
+  assert.equal(await report.locator('#account-daily tr').count(),1);
   assert.equal(await report.locator('[data-tab="requests"]').isVisible(),false);
   await report.locator('[data-account-days="7"]').click();
   assert.equal(await report.locator('#account-calendar .account-cell').count(),7);

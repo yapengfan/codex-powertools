@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareInstall, runWindowsInstallTransaction } from '../desktop/agent.mjs';
-import { startWindowsAutostartScript, readWindowsSupervisorState, waitForWindowsDaemonReady, startWindowsSupervisor, stopWindowsSupervisor } from '../desktop/win32.mjs';
+import { startWindowsAutostartScript, readWindowsSupervisorState, waitForWindowsDaemonReady, startWindowsSupervisor, stopWindowsSupervisor, readWindowsAutostartSnapshot, restoreWindowsAutostart, registerWindowsAutostart } from '../desktop/win32.mjs';
 
 const makeRoot = () => mkdtemp(path.join(tmpdir(), 'codex-install-rollback-'));
 const ready = release => ({running:true, ready:true, readyRelease:release, supervisorAlive:true, childAlive:true, startedAt:100});
@@ -310,4 +311,83 @@ test('Windows isolated real supervisor waits for the launcher worker health hand
   assert.equal(marker.phase,'waiting');
   assert.equal(marker.release,release);
   assert.ok(marker.readyAt>=state.startedAt);
+});
+
+
+test('Windows real registry supports missing entries, idempotent deletion and exact command restoration', {
+  skip:process.platform !== 'win32' ? 'Windows registry integration' : false
+}, async t => {
+  const root=await makeRoot();
+  const name='CodexPowertoolsAgent_Test_'+randomUUID();
+  const absent={registered:false,command:''};
+  t.after(async()=>{
+    try { await restoreWindowsAutostart(name,absent); }
+    finally { await rm(root,{recursive:true,force:true}); }
+  });
+  assert.deepEqual(await readWindowsAutostartSnapshot(name),absent);
+  assert.deepEqual(await restoreWindowsAutostart(name,absent),absent);
+  const registered=await registerWindowsAutostart({
+    name,startScriptPath:path.join(root,"start agent.ps1"),nodePath:process.execPath,
+    supervisorPath:path.join(root,'supervisor.mjs'),daemonArgs:['--port','19333'],
+    removeLegacyTask:false
+  });
+  const original={registered:true,command:registered.command};
+  assert.deepEqual(await readWindowsAutostartSnapshot(name),original);
+  assert.deepEqual(await restoreWindowsAutostart(name,absent),absent);
+  assert.deepEqual(await readWindowsAutostartSnapshot(name),absent);
+  assert.deepEqual(await restoreWindowsAutostart(name,absent),absent);
+  assert.deepEqual(await restoreWindowsAutostart(name,original),original);
+  assert.deepEqual(await readWindowsAutostartSnapshot(name),original);
+});
+
+test('Windows first-install transaction handles an absent real autostart value and removes it on failure', {
+  skip:process.platform !== 'win32' ? 'Windows registry integration' : false,
+  timeout:90000
+}, async t => {
+  for (const failure of [null,'activate','start']) {
+    const root=await makeRoot();
+    const name='CodexPowertoolsAgent_Test_'+randomUUID();
+    const absent={registered:false,command:''};
+    const startScriptPath=path.join(root,'start-agent.ps1');
+    const boot=path.join(root,'boot.json');
+    const release='new-version';
+    try {
+      assert.deepEqual(await readWindowsAutostartSnapshot(name),absent);
+      const transaction=runWindowsInstallTransaction({
+        runtimeRoot:root,startScriptPath,autostartName:name,
+        activate:async()=>{
+          await writeFile(boot,JSON.stringify({active:release}));
+          if(failure==='activate') throw Error('injected activation failure');
+          return release;
+        },
+        registerAutostart:()=>registerWindowsAutostart({
+          name,startScriptPath,nodePath:process.execPath,
+          supervisorPath:path.join(root,'supervisor.mjs'),removeLegacyTask:false
+        }),
+        startSupervisor:async expected=>{
+          assert.equal(expected,release);
+          assert.equal((await readWindowsAutostartSnapshot(name)).registered,true);
+          return failure==='start' ? {running:false} : ready(release);
+        },
+        stopSupervisor:async()=>true,
+        readSupervisorState:async()=>({running:false}),
+        readAutostart:readWindowsAutostartSnapshot,
+        restoreAutostart:restoreWindowsAutostart,
+        launchPrevious:async()=>assert.fail('No previous service on first install')
+      });
+      if(failure) {
+        await assert.rejects(transaction,/安装失败，已恢复上一版本/);
+        assert.deepEqual(await readWindowsAutostartSnapshot(name),absent);
+        await assert.rejects(readFile(boot),{code:'ENOENT'});
+        await assert.rejects(readFile(startScriptPath),{code:'ENOENT'});
+      } else {
+        assert.equal((await transaction).ready,true);
+        assert.equal((await readWindowsAutostartSnapshot(name)).registered,true);
+        assert.equal(JSON.parse(await readFile(boot,'utf8')).active,release);
+      }
+    } finally {
+      try { await restoreWindowsAutostart(name,absent); }
+      finally { await rm(root,{recursive:true,force:true}); }
+    }
+  }
 });

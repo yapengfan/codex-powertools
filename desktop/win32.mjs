@@ -835,19 +835,36 @@ Set-ItemProperty -Path $key -Name $env:PT_RUN_NAME -Value $env:PT_RUN_CMD -Type 
 `;
 
 const REMOVE_RUN_ENTRY_SCRIPT = `
-$ErrorActionPreference = 'SilentlyContinue'
-$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-if (Test-Path $key) { Remove-ItemProperty -Path $key -Name $env:PT_RUN_NAME -ErrorAction SilentlyContinue }
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run', $true)
+if ($null -eq $key) { exit 0 }
+try {
+  # DeleteValue(..., false) treats a missing value as success, not an access error.
+  $key.DeleteValue($env:PT_RUN_NAME, $false)
+} finally {
+  $key.Dispose()
+}
+exit 0
 `;
 
 const QUERY_RUN_ENTRY_SCRIPT = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ErrorActionPreference = 'SilentlyContinue'
-$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-$props = Get-ItemProperty -Path $key -Name $env:PT_RUN_NAME -ErrorAction SilentlyContinue
-if ($props -and $null -ne $props.($env:PT_RUN_NAME)) {
-  [Console]::Out.Write([string]$props.($env:PT_RUN_NAME))
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run', $false)
+if ($null -eq $key) { exit 0 }
+try {
+  $command = $key.GetValue($env:PT_RUN_NAME, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if ($null -ne $command) {
+    # The installer writes REG_SZ; do not silently coerce unsupported values.
+    if ($key.GetValueKind($env:PT_RUN_NAME) -ne [Microsoft.Win32.RegistryValueKind]::String -or $command -isnot [string] -or $command.Length -eq 0) {
+      throw 'Unexpected or empty autostart registry value; refusing to overwrite it'
+    }
+    [Console]::Out.Write($command)
+  }
+} finally {
+  $key.Dispose()
 }
+exit 0
 `;
 
 export async function registerWindowsAutostart({

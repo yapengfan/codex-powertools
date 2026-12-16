@@ -31,7 +31,7 @@ export function parseEtimeSeconds(etime) {
 }
 
 export function findCodexProcesses(psOutput, appPath = DEFAULT_APP_PATH) {
-  const macosPrefix = path.join(appPath, 'Contents/MacOS') + path.sep;
+  const macosPrefix = path.posix.join(appPath, 'Contents/MacOS/');
   const processes = [];
   for (const line of String(psOutput ?? '').split(/\r?\n/)) {
     const match = line.match(/^\s*(\d+)\s+(\S+)\s+(.+)$/);
@@ -56,7 +56,16 @@ export function findCodexProcesses(psOutput, appPath = DEFAULT_APP_PATH) {
 
 export function decideDaemonAction(processes, state, options = {}) {
   if (!processes.length) return { action: 'idle' };
-  const cdpProc = processes.find(proc => proc.hasCdp);
+  // A transient MSIX activation or a background instance must not win
+  // over a visible client. Never relaunch one of several running clients.
+  const visible = processes.filter(proc => proc.hasWindow);
+  const candidates = visible.length ? visible : processes;
+  const cdpProc = candidates.find(proc => proc.hasCdp &&
+    (!options.fixedPort || proc.cdpPort === options.fixedPort));
+  if (cdpProc && options.fixedPort && processes.some(proc =>
+    proc !== cdpProc && proc.cdpPort === options.fixedPort)) {
+    return { action: 'wait_restart', pid: cdpProc.pid, reason: 'conflict' };
+  }
   if (cdpProc) {
     return {
       action: 'attach',
@@ -64,7 +73,10 @@ export function decideDaemonAction(processes, state, options = {}) {
       port: cdpProc.cdpPort && cdpProc.cdpPort !== '0' ? cdpProc.cdpPort : undefined
     };
   }
-  const plain = processes[0];
+  const plain = candidates[0];
+  if (plain.hasCdp || (processes.length > 1 && processes.some(proc => proc.hasWindow !== undefined))) {
+    return { action: 'wait_restart', pid: plain.pid, reason: 'conflict' };
+  }
   const now = options.now ?? Date.now();
   const maxFreshSeconds = options.maxFreshSeconds ?? 15;
   const cooldownMs = options.cooldownMs ?? 10000;
@@ -197,15 +209,21 @@ export async function runDaemon(options = {}) {
       try {
         const processes = await listProcesses();
         pruneTrackedPids(state, processes);
-        const decision = decideDaemonAction(processes, state, { now: Date.now() });
+        const decision = decideDaemonAction(processes, state, {
+          now: Date.now(), fixedPort: isWin && cdpPort !== '0' ? cdpPort : undefined
+        });
 
         options.updates?.tick(decision);
         options.health?.(decision.action === 'attach' ? 'attaching' : 'waiting');
         if (decision.action === 'idle') {
           setStatus('等待 Codex 启动');
         } else if (decision.action === 'wait_restart') {
-          state.ignoredPids.add(decision.pid);
-          setStatus(`检测到已打开的 Codex（PID ${decision.pid}）未启用调试端口，退出并重新打开 Codex 后将自动接管`);
+          if (decision.reason === 'conflict') {
+            setStatus(`检测到多个客户端或端口不匹配（PID ${decision.pid}），等待目标窗口启用调试端口`);
+          } else {
+            state.ignoredPids.add(decision.pid);
+            setStatus(`检测到已打开的 Codex（PID ${decision.pid}）未启用调试端口，退出并重新打开 Codex 后将自动接管`);
+          }
           interval = 3000;
         } else if (decision.action === 'relaunch') {
           state.handledPids.add(decision.pid);
@@ -227,6 +245,9 @@ export async function runDaemon(options = {}) {
             ok = await relaunchCodexProcess(decision.pid, macAppPath, cdpPort);
           }
           if (!ok) {
+            // The activation PID may disappear before taskkill runs. Do not
+            // blacklist its fresh successor for the entire cooldown.
+            if (isWin && !isProcessAlive(decision.pid)) state.lastRelaunchAt = 0;
             state.ignoredPids.add(decision.pid);
             setStatus(`等待 Codex（PID ${decision.pid}）退出超时，已跳过本次自动重启`);
           }

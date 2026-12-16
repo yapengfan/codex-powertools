@@ -196,3 +196,17 @@ test('pruneTrackedPids drops exited PIDs while keeping active ones', () => {
   assert.deepEqual([...state.ignoredPids], [202]);
   assert.deepEqual([...state.handledPids], [202]);
 });
+
+test('Windows prefers a visible fixed-port client and never restarts a conflicting window', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set() };
+  const opts = { fixedPort: '9333' };
+  const hidden = { pid: 1, hasWindow: false, hasCdp: true, cdpPort: '9333' };
+  const visible = { pid: 2, hasWindow: true, hasCdp: false, elapsedSeconds: 2 };
+  assert.deepEqual(decideDaemonAction([hidden, visible], state, opts),
+    { action: 'wait_restart', pid: 2, reason: 'conflict' });
+  assert.equal(decideDaemonAction([{ ...visible, hasCdp:true, cdpPort:'9222' }], state, opts).reason, 'conflict');
+  const current = { ...visible, hasCdp:true, cdpPort:'9333' };
+  assert.equal(decideDaemonAction([hidden, current], state, opts).reason, 'conflict');
+  assert.deepEqual(decideDaemonAction([{ ...hidden, cdpPort:'9222' }, current], state, opts),
+    { action: 'attach', pid: 2, port: '9333' });
+});

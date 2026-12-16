@@ -184,6 +184,7 @@ export function findWindowsCodexProcesses(rawInput, target = null, nowMs = Date.
       name,
       executablePath,
       elapsedSeconds,
+      hasWindow: row.hasWindow,
       command,
       hasCdp: Boolean(portMatch),
       cdpPort: portMatch ? portMatch[1] : undefined
@@ -397,6 +398,7 @@ $procs = @(Get-CimInstance Win32_Process -Filter $filter | ForEach-Object {
     name = [string]$_.Name
     executablePath = [string]$_.ExecutablePath
     commandLine = [string]$_.CommandLine
+    hasWindow = ($_.CommandLine -notmatch "--type=" -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -ne [IntPtr]::Zero)
     creationMs = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { $null }
   }
 })
@@ -419,6 +421,7 @@ while ($true) {
       name = [string]$_.Name
       executablePath = [string]$_.ExecutablePath
       commandLine = [string]$_.CommandLine
+      hasWindow = ($_.CommandLine -notmatch "--type=" -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -ne [IntPtr]::Zero)
       creationMs = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { $null }
     }
   })

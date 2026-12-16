@@ -132,6 +132,37 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   await detached();
   await composer.evaluate(el => { el.inert = false; el.replaceWith(el.cloneNode(true)); });
   await home.waitFor();
+  // Real Windows homes use a div greeting and a feed around the editor.
+  await page.locator('#welcome').evaluate(el => {
+    const title = document.createElement('div');
+    title.id = 'welcome';
+    title.className = 'heading-xl';
+    title.textContent = el.textContent;
+    el.replaceWith(title);
+  });
+  await detached();
+  await composer.evaluate(el => {
+    const feed = document.createElement('div');
+    feed.dataset.homeFeedComposer = 'true';
+    el.before(feed);
+    feed.append(el);
+  });
+  await home.waitFor();
+  await composer.evaluate(el => {
+    const form = document.createElement('form');
+    form.dataset.chatgptComposer = '';
+    form.dataset.composerPlacement = 'home';
+    form.innerHTML = '<div contenteditable="true" data-composer-markdown>draft</div>';
+    el.hidden = true;
+    el.after(form);
+  });
+  const form = page.locator('form[data-chatgpt-composer]');
+  await page.waitForFunction(() => !!document.querySelector('#codex-powertools-home-studio + [data-home-feed-composer]'));
+  assert.equal(await form.innerText(), 'draft');
+  await form.evaluate(el => { el.dataset.composerPlacement = 'thread'; });
+  await detached();
+  await form.evaluate(el => { el.dataset.composerPlacement = 'home'; });
+  await home.waitFor();
   // React may replace the navigation subtree independently of the current page.
   const restoreNav = await entry.evaluateHandle(el => {
     const nav = el.closest('#app-shell-sidebar, [data-app-navigation-rail]');

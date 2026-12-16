@@ -40,6 +40,12 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const style = document.createElement('style');
   style.textContent = `
     [data-app-shell-workspace]:has(> #codex-powertools-report) > ${workspacePage}{display:none!important}
+    /* Compact only the native greeting immediately preceding a mounted Codex panel. */
+    :has(+ #codex-powertools-home-studio) .pb-24:has([data-testid="home-icon"]){padding-bottom:0;flex-grow:0}
+    :has(+ #codex-powertools-home-studio) :has(> [data-testid="home-icon"] + .heading-xl){
+      flex-direction:row;gap:10px;width:min(100%,640px);align-items:center
+    }
+    :has(+ #codex-powertools-home-studio) [data-testid="home-icon"]{width:24px;height:24px;opacity:.75}
     #codex-powertools-entry{-webkit-app-region:no-drag;display:flex;align-items:center;justify-content:center}
     #codex-powertools-entry:not([data-menu-row],[data-variant]){
       flex:none;width:36px;height:36px;
@@ -866,6 +872,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     const workspace = entry.closest('[data-app-shell-workspace]');
     if (!workspace?.querySelector(`:scope > ${workspacePage}`)) return;
     workspace.append(host);
+    syncHomeStudio();
     liveQuota.sync(true);
     appearance.sync();
     entry.setAttribute('aria-current', 'page');
@@ -875,6 +882,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     hideHeatTip();
     closeDatePicker();
     host.remove();
+    syncHomeStudio();
     appearance.sync();
     entry.removeAttribute('aria-current');
   }
@@ -926,6 +934,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     syncHomeStudio();
   }
   function schedule() { if (!frame) frame = requestAnimationFrame(mount); }
+  document.addEventListener('visibilitychange', schedule);
+  window.addEventListener('pageshow', schedule);
   appearance.attach();
   previous?.dispose();
   document.head.append(style);
@@ -939,7 +949,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [
     'data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
     'title','role','data-app-action-sidebar-thread-active','data-app-shell-active-page','data-app-shell-shared-local-frame',
-    'data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
+    'data-home-feed-composer','data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
     'data-composer-surface-variant','data-composer-markdown','contenteditable','class'] });
   observer.observe(document.documentElement,{ attributes:true, attributeFilter:['class','style','data-theme','lang'] });
   mount();
@@ -971,6 +981,8 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     state: () => ({ tab, usage, period:$('#period').value, customRange, studio:studio?.state(),
       scrollTop: host.scrollTop, preview: appearance.previewState(), versionMode }),
     dispose() {
+      document.removeEventListener('visibilitychange', schedule);
+      window.removeEventListener('pageshow', schedule);
       observer.disconnect();
       navObserver.disconnect();
       heatObserver.disconnect();

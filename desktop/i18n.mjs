@@ -161,7 +161,7 @@ export const MESSAGES = {
     'settings.language.en': 'English',
 
     'settings.homeStudio.title': '首页看板',
-    'settings.homeStudio.desc': '在 Codex 新会话首页显示本机用量统计和额度快照。',
+    'settings.homeStudio.desc': '在 Codex 和 ChatGPT 新会话首页显示本机用量统计和额度快照。',
 
     'settings.composer.title': '输入框流光',
     'settings.composer.workingTitle': '工作时',
@@ -412,7 +412,7 @@ export const MESSAGES = {
     'settings.language.en': 'English',
 
     'settings.homeStudio.title': 'Home Studio',
-    'settings.homeStudio.desc': 'Show local usage and quota snapshots on the Codex new chat page.',
+    'settings.homeStudio.desc': 'Show local usage and quota snapshots on the Codex and ChatGPT new chat pages.',
 
     'settings.composer.title': 'Composer beam',
     'settings.composer.workingTitle': 'While working',

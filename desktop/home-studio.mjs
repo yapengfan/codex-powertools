@@ -16,21 +16,35 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
   function anchor(workspace) {
     if (!workspace) return;
     const pageSelector = ':is([data-app-shell-active-page],[data-app-shell-shared-local-frame])';
-    const excluded = '[hidden],[inert],[aria-hidden="true"],[role="dialog"],[data-chatgpt-composer],[data-composer-placement="thread"]';
+    const excluded = '[hidden],[inert],[aria-hidden="true"],[role="dialog"],[data-composer-placement="thread"]';
     const visible = node => !node.closest(excluded) && node.checkVisibility({ visibilityProperty:true });
-    // A shared editor or a greeting alone is not specific to Codex. Fail closed
-    // during page transitions, including when two home composers are visible.
-    const candidates = workspace.querySelectorAll(':scope > ' + pageSelector +
-      ' [data-codex-composer-root][data-composer-placement="home"] [data-codex-composer]');
+    // Reject ambiguous transitions. ChatGPT's home form shares its editor
+    // with threads, so also require the native feed and explicit home placement.
+    const feedSelector = '[data-home-feed-composer="true"]';
+    const scope = ':scope > ' + pageSelector + ' ';
+    const candidates = workspace.querySelectorAll(
+      scope + '[data-codex-composer-root][data-composer-placement="home"] [data-codex-composer], ' +
+      scope + feedSelector + ' form[data-chatgpt-composer][data-composer-placement="home"] [data-composer-markdown][contenteditable="true"]');
     const editors = [...candidates].filter(visible);
     if (editors.length !== 1) return;
-    const composer = editors[0].closest('[data-codex-composer-root]');
+    const composer = editors[0].closest('[data-codex-composer-root],[data-chatgpt-composer]');
     const page = composer.closest(pageSelector);
     if (!page || composer.dataset.composerPlacement !== 'home') return;
-    const greeting = [...page.querySelectorAll('h1,h2,[role="heading"]')].findLast(node =>
+    // Windows home feed renders its greeting as a styled div. Scope this
+    // fallback to the page containing the verified home feed.
+    const headings = 'h1,h2,[role="heading"]';
+    const feed = composer.closest(feedSelector);
+    const selector = feed && page.contains(feed) ? headings + ',div.heading-xl' : headings;
+    const greeting = [...page.querySelectorAll(selector)].findLast(node =>
       node.closest(pageSelector) === page && visible(node) &&
       (node.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING));
     if (!greeting) return;
+    // ChatGPT positions the composer in an explicit grid row. Keep the
+    // panel within that row but outside the form and native suggestions.
+    if (composer.hasAttribute('data-chatgpt-composer')) {
+      if (feed && page.contains(feed) && !feed.closest('form')) return feed;
+      return;
+    }
     // Insert beside the composer branch, never inside its form or editor.
     let branch = composer;
     while (!branch.parentElement.contains(greeting)) branch = branch.parentElement;

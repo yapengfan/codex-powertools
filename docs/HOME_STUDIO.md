@@ -2,7 +2,7 @@
 
 本分支以 v0.4.0（`45e2528`）为基线，沿用 MIT 许可。功能和布局参考了 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) 和 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 的看板示例。首页组件独立实现，未引入参考项目源码、素材或新的运行时依赖。
 
-**默认关闭**。安装本分支后，打开 **Powertools → 设置 → 首页看板**，按 Esc 返回 Codex 新会话。关闭同一开关即可移除首页看板。开关单独保存在 `codex-powertools.home-studio.v1`，不写入原有的外观配置。
+**默认关闭**。安装本分支后，打开 **Powertools → 设置 → 首页看板**，按 Esc 返回 Codex 或 ChatGPT 新会话。关闭同一开关即可移除首页看板。开关单独保存在 `codex-powertools.home-studio.v1`，不写入原有的外观配置。
 
 ## 模拟预览
 
@@ -43,11 +43,11 @@ npm run status
 
 ## 挂载与验证
 
-组件在现有侧栏的工作区内寻找活动页面或共享本地框架，要求可见的 Codex 输入框同时符合 `data-codex-composer-root`、`data-composer-placement="home"` 和内部的 `data-codex-composer`，并有前置可见标题。满足条件才在标题和输入框分支之间插入一个 Shadow DOM 宿主。沿用侧栏的 DOM 观察与帧调度。页面不明确、进入会话、切换到 ChatGPT 或打开完整看板时撤下宿主。
+只在当前工作区内有唯一可见的首页编辑器和前置可见问候语时插入 Shadow DOM。Codex 使用带 home 标记的专用编辑器，在 Windows 首页信息流内也识别 div.heading-xl。ChatGPT 需要首页信息流、标记为 home 的原生 ChatGPT 表单和可编辑的 Markdown 输入框。看板放在表单外，不修改原生图表或消息。进入会话、页面不明确或打开完整看板时撤下宿主。两种模式共用开关，显示的都是本机 Codex 统计。
 
 运行 `npm test`。有 Playwright 和 Chromium 时会自动运行浏览器集成用例，缺少它们时该用例会明确跳过。开发环境可用 `npm install --no-save --package-lock=false playwright` 和 `npx playwright install chromium` 准备测试，也可用 `CHROME_BIN` 指定本机 Chromium 路径。它们只用于测试。
 
-**Windows 实机仍需确认**
+**Windows 实机回归步骤**
 
 1. 在实际 Codex 新会话检查欢迎语、看板、输入框的顺序。客户端版本可能使用不同的标题或输入框标记，无法确认时组件会保持隐藏。
 2. 切换聊天记录、ChatGPT、工作区、侧栏折叠和完整看板，再返回新会话，检查无残留或重复挂载，输入、快捷键和已有动效正常。

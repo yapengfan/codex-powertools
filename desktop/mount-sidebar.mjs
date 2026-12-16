@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { defaultHome } from './history.mjs';
 import { buildReport } from './report.mjs';
+import { readAccountUsage, createAccountUsageCache } from './account-usage.mjs';
 import { readBuildInfo } from './release-format.mjs';
 import { runOnCodexPages } from './cdp.mjs';
 import { installSidebar, mountEntry } from './renderer.mjs';
@@ -68,6 +69,8 @@ export async function createSidebarMounter(values = {}) {
   const currentCache = values.cache === false ? undefined : new Map();
   const home = values.home ?? defaultHome();
   const currentHome = values['preview-home'] ?? home;
+  const account = !values.offline && !values['preview-home'] && (values.readAccountUsage || (values.watch && !values.buildReport))
+    ? createAccountUsageCache({ read:() => (values.readAccountUsage ?? readAccountUsage)({ home:currentHome }), now:() => nowFn().getTime() }) : null;
   const cycles = values.watch && !values.offline ? createCycleRunner(currentHome, values.app) : null;
   const tickCycles = results => cycles?.tick(results.map(r => r.cycle));
   let report, currentReport;
@@ -77,6 +80,7 @@ export async function createSidebarMounter(values = {}) {
     if (report && nowFn().getTime() - Date.parse(report.generatedAt) < 30000) return;
     if (!refreshPromise) {
       refreshPromise = (async () => {
+        void account?.refresh();
         const homes = await resolveHomes(currentHome, home);
         const uniqueHomes = [...new Set(homes.map(dir => path.resolve(dir)))];
         const resolvedCurrent = path.resolve(currentHome);
@@ -90,6 +94,11 @@ export async function createSidebarMounter(values = {}) {
             build({ homes: uniqueHomes, cache, now }),
             build({ home:currentHome, cache:currentCache, now })
           ]);
+        }
+        if (account) {
+          const same = currentReport === report;
+          currentReport = { ...currentReport, accountUsage:account.snapshot() };
+          if (same) report = currentReport;
         }
       })().finally(() => { refreshPromise = undefined; });
     }

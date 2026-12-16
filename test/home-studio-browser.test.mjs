@@ -226,10 +226,38 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   const form = page.locator('form[data-chatgpt-composer]');
   await page.waitForFunction(() => !!document.querySelector('#codex-powertools-home-studio + [data-home-feed-composer]'));
   assert.equal(await form.innerText(), 'draft');
+  // The desktop ChatGPT grid must reserve space for a growing composer.
+  await form.evaluate(el => {
+    const grid = document.createElement('div');
+    grid.className = 'sm:home-composer-centered';
+    grid.style.cssText = 'position:fixed;inset:0;display:grid;grid-template-columns:1fr';
+    grid.innerHTML = '<div></div><div class="sm:contents" style="display:contents">' +
+      '<div class="sm:row-start-2"></div><div class="sm:row-start-3" style="grid-row:3">Suggestions</div></div>';
+    const feed = el.closest('[data-home-feed-composer]');
+    feed.before(grid);
+    grid.firstElementChild.append(document.querySelector('#welcome'));
+    grid.lastElementChild.firstElementChild.append(feed);
+  });
+  await page.waitForFunction(() => document.querySelector('#codex-powertools-home-studio')?.parentElement.className === 'sm:home-composer-centered');
+  for (const height of [1020, 640]) {
+    await page.setViewportSize({ width:1280, height });
+    await form.evaluate(el => { el.style.minHeight = '145px'; });
+    await settled();
+    const panel = await home.boundingBox();
+    const input = await form.boundingBox();
+    assert.ok(panel.y + panel.height <= input.y);
+    assert.ok(Math.abs(input.y + input.height - (height - 20)) < 2);
+  }
   await form.evaluate(el => { el.dataset.composerPlacement = 'thread'; });
   await detached();
   await form.evaluate(el => { el.dataset.composerPlacement = 'home'; });
   await home.waitFor();
+  await form.evaluate(el => {
+    const grid = el.closest('[class~="sm:home-composer-centered"]');
+    grid.replaceWith(grid.querySelector('#welcome'), el.closest('[data-home-feed-composer]'));
+    el.style.minHeight = '';
+  });
+  await page.setViewportSize({ width:1280, height:900 });
   // The thread list may be restored hundreds of pixels below More.
   await page.locator('#app-shell-sidebar').evaluate(sidebar => {
     const header = document.createElement('div');

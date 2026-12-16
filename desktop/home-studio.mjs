@@ -6,12 +6,18 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
   root.innerHTML = template;
   const $ = selector => root.querySelector(selector);
   const t = i18n.t;
-  const filters = { days:0, project:'', view:'overview', metric:'tokens', ...previous };
+  let savedSource;
+  try { savedSource = localStorage.getItem('codex-powertools.home-studio.source.v1'); } catch {}
+  const filters = { days:0, project:'', view:'overview', metric:'tokens', source:savedSource ?? 'current', ...previous };
+  if (!['current','total','account'].includes(filters.source)) filters.source = 'current';
+  const source = $('#source');
+  source.value = filters.source;
   const project = $('#project');
   const chart = $('.chart');
   const summary = $('#summary');
-  let report, quota, data, locale;
-  let count, compact, date, clock;
+  let report, totalReport, quota, data, locale;
+  let count, compact, date, utcDate, month, utcMonth, clock;
+  const accountMode = () => filters.source === 'account';
 
   function anchor(workspace) {
     if (!workspace) return;
@@ -56,8 +62,10 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
   $('.project').prepend(glyph('M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'));
   $('#dashboard').append(glyph('M6 18 18 6M7 6h11v11'));
   $('#metric').append(glyph('M3 8h17l-4-4m5 12H4l4 4'));
-  const metrics = ['sessions','activeDays','responses','tokens','cacheHit','topModel'];
-  for (const key of metrics) {
+  const localMetrics = ['sessions','activeDays','responses','tokens','cacheHit','topModel'];
+  const accountMetrics = ['tokens','activeDays','peakDailyTokens','longestRunningTurnSec','currentStreakDays','longestStreakDays'];
+  const tiles = [];
+  for (const key of localMetrics) {
     const tile = document.createElement('div');
     tile.className = 'stat';
     const label = document.createElement('span');
@@ -66,51 +74,94 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     value.dataset.stat = key;
     tile.append(label, value);
     $('.stats').append(tile);
+    tiles.push({ label, value });
   }
 
   function drawStats() {
-    data = summarize(report, filters);
-    if (filters.project && !data.projects.includes(filters.project)) {
-      filters.project = '';
-      data = summarize(report, filters);
+    const selectedReport = filters.source === 'total' ? totalReport ?? report : report;
+    const account = accountMode();
+    data = summarize(selectedReport, filters);
+    project.closest('.project').hidden = account;
+    project.disabled = account;
+    if (!account) {
+      if (filters.project && !data.projects.includes(filters.project)) {
+        filters.project = '';
+        data = summarize(selectedReport, filters);
+      }
+      const labels = [t('home.projects'), ...data.projects.map(p => p === '未知项目' ? t('common.unknownProject') : p)];
+      const values = ['', ...data.projects];
+      if (project.length !== values.length || values.some((v,i) =>
+        project.options[i].value !== v || project.options[i].text !== labels[i])) {
+        project.replaceChildren(...values.map((v,i) => new Option(labels[i],v)));
+      }
+      project.value = filters.project;
+      project.title = project.selectedOptions[0].text;
     }
-    const labels = [t('home.projects'), ...data.projects.map(p => p === '未知项目' ? t('common.unknownProject') : p)];
-    const values = ['', ...data.projects];
-    if (project.length !== values.length || values.some((v,i) =>
-      project.options[i].value !== v || project.options[i].text !== labels[i])) {
-      project.replaceChildren(...values.map((v,i) => new Option(labels[i],v)));
-    }
-    project.value = filters.project;
-    project.title = project.selectedOptions[0].text;
     for (const button of root.querySelectorAll('[data-days]')) {
       button.setAttribute('aria-pressed', String(+button.dataset.days === filters.days));
     }
-    for (const key of metrics) {
-      const el = $('[data-stat="' + key + '"]');
-      const n = data[key];
+    const metrics = account ? accountMetrics : localMetrics;
+    for (let i = 0; i < metrics.length; i++) {
+      const key = metrics[i], { label, value:el } = tiles[i], n = data[key];
+      const labelKey = account && key === 'activeDays' ? 'accountActiveDays'
+        : account && key === 'tokens' && filters.days ? 'accountTokensReported' : key;
+      label.dataset.i18n = 'home.' + labelKey;
+      label.textContent = t('home.' + labelKey);
+      el.dataset.stat = key;
+      const tokenMetric = key === 'tokens' || key === 'peakDailyTokens';
       el.textContent = n == null ? '—' : key === 'topModel' ? n : key === 'cacheHit' ? n.toFixed(1) + '%'
-        : key === 'tokens' ? compact.format(n) : count.format(n);
-      el.title = key === 'tokens' ? count.format(n) : el.textContent;
+        : tokenMetric ? compact.format(n)
+        : key === 'longestRunningTurnSec' ? [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':')
+        : count.format(n);
+      el.title = n != null && tokenMetric ? count.format(n) : el.textContent;
     }
-    const stamp = t('home.snapshot', { time:clock.format(Date.parse(report.generatedAt)) });
-    $('#snapshot').textContent = (data.activeDays ? stamp : t('home.empty')) + (report.partial ? ' · ' + t('footer.partial') : '');
+    if (account) {
+      const has = data.accountObservedAt;
+      const stamp = t(data.accountState === 'stale' ? 'home.accountStale' : 'home.accountSnapshot', { date:data.accountLatestDate ?? '—' });
+      $('#snapshot').textContent = has ? stamp + (data.accountReconciled ? '' : ' · ' + t('home.accountIncomplete'))
+        : t(data.accountState === 'loading' ? 'home.accountLoading' : 'home.accountUnavailable');
+      $('#snapshot').title = has ? new Date(data.accountObservedAt).toLocaleString(i18n.intlLocale) : '';
+    } else {
+      const stamp = t(filters.source === 'total' ? 'home.totalSnapshot' : 'home.snapshot', { time:clock.format(Date.parse(selectedReport.generatedAt)) });
+      $('#snapshot').textContent = (data.activeDays ? stamp : t('home.empty')) + (selectedReport.partial ? ' · ' + t('footer.partial') : '');
+      $('#snapshot').title = '';
+    }
     drawChart();
   }
 
   function drawChart() {
     const trend = filters.view === 'trend';
-    const metric = trend ? filters.metric : 'tokens';
+    const account = accountMode();
+    const chartDate = account ? utcDate : date;
+    const chartMonth = account ? utcMonth : month;
+    const metric = trend && !account ? filters.metric : 'tokens';
     const series = trend ? data.trend : data.heatmap;
-    const max = Math.max(0, ...series.map(cell => cell[metric]));
+    const max = Math.max(0, ...series.map(cell => cell[metric] ?? 0));
     for (const button of root.querySelectorAll('[data-view]')) {
       button.setAttribute('aria-pressed', String(button.dataset.view === filters.view));
     }
     $('.legend').hidden = trend;
-    $('#metric').hidden = !trend;
+    $('#metric').hidden = !trend || account;
     $('#metric span').textContent = t('home.' + metric);
     $('.axis').hidden = !trend;
-    $('.axis span').textContent = date.format(series[0].start);
-    $('.axis span:last-child').textContent = date.format(series.at(-1).end ?? series.at(-1).start);
+    $('.axis span').textContent = chartDate.format(series[0].start);
+    $('.axis span:last-child').textContent = chartDate.format(series.at(-1).end ?? series.at(-1).start);
+    const months = $('.month-labels');
+    months.hidden = trend;
+    if (!trend) {
+      let last;
+      const labels = [];
+      for (let i=0; i<26; i++) {
+        const name = chartMonth.format(series[i*7].start);
+        if (name === last) continue;
+        last = name;
+        const el = document.createElement('span');
+        el.textContent = name;
+        el.style.gridColumn = (i+1) + ' / span ' + Math.min(3,26-i);
+        labels.push(el);
+      }
+      months.replaceChildren(...labels);
+    }
     const caption = trend ? t('home.peak', { value:compact.format(max) }) : t('home.activity');
     summary.textContent = caption;
     chart.className = 'chart ' + (trend ? 'trend' : 'heatmap');
@@ -120,13 +171,18 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     const cells = series.map((cell,index) => {
       const el = document.createElement('span');
       el.className = trend ? 'bar' : 'cell';
-      const level = max ? cell[metric] / max : 0;
+      const level = max ? (cell[metric] ?? 0) / max : 0;
+      el.toggleAttribute('data-unknown', Boolean(account && cell.unknown));
       if (trend) {
         el.style.height = level * 100 + '%';
         el.toggleAttribute('data-empty', !level);
       } else el.dataset.level = Math.ceil(level * 4);
-      const interval = date.format(cell.start) + (cell.end && cell.end !== cell.start ? ' – ' + date.format(cell.end) : '');
-      const text = t('home.detail', { date:interval, tokens:count.format(cell.tokens), responses:count.format(cell.responses) });
+      const interval = chartDate.format(cell.start) + (cell.end && cell.end !== cell.start ? ' – ' + chartDate.format(cell.end) : '');
+      const text = account
+        ? t(cell.tokens == null ? 'home.accountUnknown' : cell.unknown ? 'home.accountPartialDetail' : 'home.accountDetail',
+          { date:interval, tokens:cell.tokens == null ? '—' : count.format(cell.tokens) })
+        : t('home.detail', { date:interval, tokens:count.format(cell.tokens), responses:count.format(cell.responses) });
+      el.title = text;
       el.setAttribute('role','img');
       el.setAttribute('aria-label',text);
       el.tabIndex = index === selected ? 0 : -1;
@@ -167,6 +223,12 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     }
   }
 
+  source.onchange = () => {
+    if (!['current','total','account'].includes(source.value)) return;
+    filters.source = source.value;
+    try { localStorage.setItem('codex-powertools.home-studio.source.v1', filters.source); } catch {}
+    if (report) drawStats();
+  };
   project.onchange = () => { filters.project = project.value; drawStats(); };
   $('.filters').onclick = event => {
     const button = event.target.closest('button');
@@ -180,12 +242,12 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
   };
   $('#dashboard').onclick = openDashboard;
   return {
-    sync(workspace, next) {
+    sync(workspace, next, nextTotal = next) {
       const before = anchor(workspace);
       if (!before) {
         host.remove();
         // Do not retain a stale history snapshot while the user is in a thread.
-        report = data = quota = null;
+        report = totalReport = data = quota = null;
         return;
       }
       if (host.nextSibling !== before) before.before(host);
@@ -196,10 +258,14 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
         count = new Intl.NumberFormat(i18n.intlLocale);
         compact = new Intl.NumberFormat(i18n.intlLocale, { notation:'compact', maximumFractionDigits:1 });
         date = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short', day:'numeric' });
+        utcDate = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short', day:'numeric', timeZone:'UTC' });
+        month = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short' });
+        utcMonth = new Intl.DateTimeFormat(i18n.intlLocale, { month:'short', timeZone:'UTC' });
         clock = new Intl.DateTimeFormat(i18n.intlLocale, { hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
       }
-      const refresh = translate || next !== report;
+      const refresh = translate || next !== report || nextTotal !== totalReport;
       report = next;
+      totalReport = nextTotal;
       if (refresh) drawStats();
       const nextQuota = getQuota();
       if (refresh || quota !== nextQuota) {

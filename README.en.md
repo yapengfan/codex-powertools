@@ -28,6 +28,14 @@ Built with tribute to and inspired by [Agy Powertools](https://github.com/WhiteB
 
 ## Preview
 
+### Home Studio (opt-in)
+
+Enable **Powertools → Settings → Home Studio** on this branch. Filter local usage by project and date, inspect the last 26 weeks of activity and quota snapshots, or jump to the full dashboard. Run `npm run home:preview` to generate a standalone mock page at `dist/home-studio.html`.
+
+[Installation and rollback (Chinese)](docs/HOME_STUDIO.md) · [Dark overview mock](docs/assets/home-studio-dark.png)
+
+![Light mode mock with synthetic data. Windows desktop integration still needs verification.](docs/assets/home-studio-light.png)
+
 ### Overview Dashboard
 
 ![Overview Dashboard](docs/assets/overview.png)

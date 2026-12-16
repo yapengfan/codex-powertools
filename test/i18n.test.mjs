@@ -23,7 +23,7 @@ function withGlobals(overrides, fn) {
   }
 }
 
-test('zh-CN and en dictionaries have identical keys, matching placeholders, and cover overview.html', async () => {
+test('zh-CN and en dictionaries have identical keys, matching placeholders, and cover both dashboards', async () => {
   const zhKeys = Object.keys(MESSAGES['zh-CN']).sort();
   const enKeys = Object.keys(MESSAGES.en).sort();
   assert.deepEqual(enKeys, zhKeys);
@@ -37,7 +37,9 @@ test('zh-CN and en dictionaries have identical keys, matching placeholders, and 
     );
   }
 
-  const html = await readFile(new URL('../desktop/overview.html', import.meta.url), 'utf8');
+  const templates = await Promise.all(['overview', 'home-studio'].map(name =>
+    readFile(new URL(`../desktop/${name}.html`, import.meta.url), 'utf8')));
+  const html = templates.join('\n');
   const htmlKeys = [...html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)].map(m => m[1]);
   assert.ok(htmlKeys.length > 80);
   for (const key of htmlKeys) {

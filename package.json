@@ -11,6 +11,7 @@
     "status": "node desktop/agent.mjs status",
     "desktop:daemon": "node desktop/daemon.mjs",
     "desktop:preview": "node desktop/preview.mjs",
+    "home:preview": "node scripts/home-studio-preview.mjs",
     "desktop": "node desktop/sidebar.mjs --watch",
     "sidebar": "node desktop/sidebar.mjs",
     "test": "node --test"

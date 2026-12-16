@@ -1,0 +1,111 @@
+<!doctype html>
+<html class="dark" lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Home Studio · Codex Powertools · 模拟预览</title>
+<style>
+html { color-scheme:light; --bg:light-dark(#fff,#1a1a1b); --sub:light-dark(#f7f7f8,#151516);
+  --muted:light-dark(#63676e,#a1a1a7); --hairline:light-dark(#e6e6e8,#343435); --fg:light-dark(#222326,#ebebed) }
+.dark { color-scheme:dark }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.5 system-ui,sans-serif }
+button,select,textarea { font:inherit; background:none; color:inherit; border:0 }
+button,select { cursor:pointer }
+button:hover,select:hover { background:var(--hairline) }
+header,aside button,aside .gap-nav-row-content,.actions,.project-row { display:flex; align-items:center; gap:10px }
+header { height:48px; padding:0 18px; border-bottom:1px solid var(--hairline); font-size:12px }
+header small { font-size:11px; padding:1px 6px; border:1px solid var(--hairline); border-radius:5px; color:var(--muted) }
+header select { margin-left:auto }
+header button,header select { border-radius:7px; padding:4px 8px; background:var(--sub); border:1px solid var(--hairline) }
+[data-app-shell-workspace] { display:flex; height:calc(100dvh - 48px) }
+aside { background:var(--sub); width:218px; padding:16px 12px; flex:none; border-right:1px solid var(--hairline) }
+aside button { width:100%; padding:7px 10px; margin-bottom:2px; border-radius:8px; text-align:left }
+aside button:first-child { background:color-mix(in srgb,var(--fg) 7%,transparent) }
+aside p { margin:26px 10px 8px; color:var(--muted); font-size:12px }
+aside .folder { margin:12px 10px; display:flex; align-items:center; gap:8px }
+aside .folder svg { color:var(--muted) }
+svg { stroke:currentColor; fill:none; stroke-width:1.7; width:16px; height:16px; stroke-linecap:round; stroke-linejoin:round }
+main { display:flex; min-width:0; flex:1; overflow:auto; padding:18px 22px }
+.center { margin:auto; width:min(100%,640px) }
+h1 { font-size:24px; line-height:1.35; font-weight:550; margin:0 0 14px; letter-spacing:-.035em }
+.composer { padding:14px; border:1px solid var(--hairline); border-radius:18px; background:light-dark(#fff,#242425); box-shadow:0 3px 14px #00000009 }
+textarea { resize:none; display:block; width:100%; outline:0; min-height:40px; font-size:14px }
+textarea::placeholder { color:var(--muted) }
+.actions { margin-top:6px; color:var(--muted) }
+.actions span { margin-left:auto }
+.actions .send { background:var(--hairline); border-radius:50%; padding:5px; width:26px; height:26px }
+.project-row { margin:9px 12px 0; color:var(--muted); font-size:12px }
+@media(max-width:830px) { aside { display:none } main { padding:12px } }
+@media(max-width:520px) { header { padding:0 8px;gap:4px } header b { display:none } header select { max-width:135px } }
+</style>
+<header>
+  <b>Home Studio</b><small data-copy="demo"></small>
+  <select id="page" aria-label="Page">
+    <option value="home" data-copy="home"></option><option value="thread" data-copy="thread"></option>
+    <option value="chatgpt">ChatGPT</option>
+  </select>
+  <button id="theme"></button><button id="language"></button>
+</header>
+<div data-app-shell-workspace>
+  <aside id="app-shell-sidebar">
+    <button data-sidebar-destination="new"><svg viewBox="0 0 24 24"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M10 14l1-4 8-8 3 3-8 8z"/></svg><span data-copy="home"></span></button>
+    <button data-sidebar-destination="more"><svg viewBox="0 0 24 24"><path d="M4 12h1m6 0h1m6 0h1" stroke-width="3"/></svg><span class="text-fade-truncate" data-copy="more"></span></button>
+    <p data-copy="projects"></p>
+  </aside>
+  <main data-app-shell-active-page>
+    <div class="center">
+      <h1 id="welcome"></h1>
+      <div data-codex-composer-root data-composer-placement="home">
+        <div class="composer">
+          <textarea data-codex-composer rows="2"></textarea>
+          <div class="actions">
+            <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg>
+            <span>GPT-5.4 ⌄</span>
+            <svg viewBox="0 0 24 24"><path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 1 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            <svg class="send" viewBox="0 0 24 24"><path d="M5 11l7-7 7 7m-7-7v16"/></svg>
+          </div>
+        </div>
+        <div class="project-row"><svg viewBox="0 0 24 24"><path d="M3 5h7l3 3h8v12H3z"/></svg>Studio Kit ⌄</div>
+      </div>
+    </div>
+  </main>
+</div>
+<script type="module">
+const $ = selector => document.querySelector(selector);
+const html = document.documentElement;
+const composer = $('[data-codex-composer-root]');
+const labels = {
+  demo:['模拟预览','Mock preview'], home:['新会话','New chat'], thread:['会话正文','Conversation'],
+  projects:['项目','Projects'], more:['更多','More'], welcome:['接下来做什么？','What should we work on?'],
+  placeholder:['描述任务或提出问题','Describe a task or ask a question'],
+  light:['浅色','Light'], dark:['深色','Dark']
+};
+for (const name of ['Studio Kit','Atlas','Paper']) {
+  const item = document.createElement('div');
+  item.className = 'folder';
+  item.append($('.project-row svg').cloneNode(true), name);
+  $('aside').append(item);
+}
+function refresh() {
+  const en = html.lang === 'en';
+  const text = key => labels[key][+en];
+  const page = $('#page').value;
+  $('#theme').textContent = text(html.className === 'dark' ? 'light' : 'dark');
+  $('#language').textContent = en ? '中文' : 'English';
+  for (const el of document.querySelectorAll('[data-copy]')) el.textContent = text(el.dataset.copy);
+  $('#welcome').textContent = page === 'thread' ? text('thread') : text('welcome');
+  composer.dataset.composerPlacement = page === 'thread' ? 'thread' : 'home';
+  composer.toggleAttribute('data-codex-composer-root', page !== 'chatgpt');
+  composer.toggleAttribute('data-chatgpt-composer', page === 'chatgpt');
+  $('textarea').placeholder = text('placeholder');
+}
+$('#theme').onclick = () => { html.className = html.className === 'dark' ? 'light' : 'dark'; refresh(); };
+$('#language').onclick = () => { html.lang = html.lang === 'en' ? 'zh-CN' : 'en'; refresh(); };
+$('#page').onchange = refresh;
+refresh();
+// Opt into the demo only. Production uses the separate settings switch, off by default.
+try { localStorage.setItem('codex-powertools.home-studio.v1', 'true'); } catch {}
+/* renderer */
+</script>
+</html>

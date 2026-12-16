@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - feature/home-studio
+      - feature/account-analytics
+  pull_request:
+
+jobs:
+  node-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install test-only browser dependency
+        run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Install Chromium on Linux
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium on Windows
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - run: npm test
+        env:
+          POWERTOOLS_REQUIRE_BROWSER: '1'

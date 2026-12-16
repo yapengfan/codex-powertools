@@ -28,6 +28,14 @@
 
 ## 预览
 
+### Home Studio 首页看板（可选）
+
+在本分支的 **Powertools → 设置 → 首页看板** 中开启。默认关闭。可按项目和时间查看用量、近 26 周活动及额度快照，点击「完整看板」进入原有概览。
+
+[安装、统计口径与回滚](docs/HOME_STUDIO.md) · [浅色趋势模拟图](docs/assets/home-studio-light.png)
+
+![深色首页模拟预览，使用合成数据，Windows 客户端待验证](docs/assets/home-studio-dark.png)
+
 ### 概览面板
 
 ![概览面板](docs/assets/overview.png)

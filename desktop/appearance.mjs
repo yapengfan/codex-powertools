@@ -1,5 +1,5 @@
 // Runs in the Codex renderer. Decorates the native controls in place.
-export function installAppearance(view, css, limit, mountComposer, createProgram, preview, powerSliderCss, i18n, composerEffects = {}) {
+export function installAppearance(view, css, limit, mountComposer, createProgram, preview, powerSliderCss, i18n, composerEffects = {}, onHomeStudioChange) {
   const tr = (k, fallback, params) => (i18n ? i18n.t(k, params) : fallback);
   const key = 'codex-powertools.appearance.v1';
   const effects = new Map(Object.entries(composerEffects).filter(([, mount]) => typeof mount === 'function'));
@@ -512,6 +512,23 @@ export function installAppearance(view, css, limit, mountComposer, createProgram
     refreshPowerSampleLabel();
     sync();
   }
+  function showStorageError() {
+    view.querySelector('#settings-status').textContent = tr('settings.appearance.storageFailed', '当前窗口无法保存设置，已临时应用。');
+  }
+  // Keep Home Studio independent of the appearance schema and effect previews.
+  const homeKey = 'codex-powertools.home-studio.v1';
+  const homeToggle = view.querySelector('#home-studio-enabled');
+  function loadHomeStudio() {
+    if (!homeToggle) return;
+    try { homeToggle.checked = localStorage.getItem(homeKey) === 'true'; }
+    catch { homeToggle.checked = false; }
+  }
+  loadHomeStudio();
+  if (homeToggle) homeToggle.onchange = () => {
+    try { localStorage.setItem(homeKey, String(homeToggle.checked)); }
+    catch { showStorageError(); }
+    onHomeStudioChange?.();
+  };
   let storageAvailable = true;
   function save(prop, value) {
     if (storageAvailable) load();
@@ -520,7 +537,7 @@ export function installAppearance(view, css, limit, mountComposer, createProgram
     try { localStorage.setItem(key,JSON.stringify(settings)); }
     catch {
       storageAvailable = false;
-      view.querySelector('#settings-status').textContent = tr('settings.appearance.storageFailed', '当前窗口无法保存设置，已临时应用。');
+      showStorageError();
     }
     paint();
   }
@@ -688,9 +705,13 @@ export function installAppearance(view, css, limit, mountComposer, createProgram
     }
   }
   view.querySelector('#sidebar-style').onchange = e => save('sidebarStyle',e.target.value);
-  const storage = e => { if (e.key === key || e.key === null) { load(); paint(); } };
+  const storage = e => {
+    if (e.key === key || e.key === null) { load(); paint(); }
+    if (e.key === homeKey || e.key === null) { loadHomeStudio(); onHomeStudioChange?.(); }
+  };
   function dispose() {
     cancelSampleAnim();
+    if (homeToggle) homeToggle.onchange = null;
     window.removeEventListener('storage',storage);
     releaseWebglGuard();
     for (const [target, entry] of decorations) remove(target,entry);
@@ -709,5 +730,9 @@ export function installAppearance(view, css, limit, mountComposer, createProgram
     window.addEventListener('storage',storage);
     attached = true;
   }
-  return { attach, sync, repaint: paint, dispose, previewState: () => ({ ...force }), setQuota(next) { limit = next; sync(); } };
+  return {
+    attach, sync, repaint: paint, dispose, previewState: () => ({ ...force }),
+    get homeStudioEnabled() { return homeToggle?.checked ?? false; },
+    setQuota(next) { limit = next; sync(); }
+  };
 }

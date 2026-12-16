@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { resolveCodexEndpoint, runOnCodexPages } from './cdp.mjs';
-import { DEFAULT_APP_PATH, DEFAULT_CDP_PORT, listCodexProcesses, relaunchCodexProcess } from './daemon.mjs';
+import { DEFAULT_APP_PATH, DEFAULT_CDP_PORT, decideDaemonAction, listCodexProcesses, relaunchCodexProcess } from './daemon.mjs';
 import { installSidebar } from './renderer.mjs';
 import {
   WIN32_AUTOSTART_NAME,
@@ -175,18 +175,41 @@ export async function prepareInstall(root, source) {
   };
 }
 
-async function handleRunningPlainInstance(target, port, relaunch) {
+export async function handleRunningPlainInstance(target, port, relaunch, {
+  platform = process.platform,
+  listProcesses = listCodexProcesses,
+  relaunchProcess = relaunchCodexProcess,
+  log = console.log
+} = {}) {
   try {
-    const processes = await listCodexProcesses(target);
-    const plain = processes.find(proc => !proc.hasCdp);
+    const processes = await listProcesses(target);
+    let plain;
+    if (platform === 'win32') {
+      // Explicit setup may restart an older window, but must use the same
+      // visibility and port-conflict rules as the automatic daemon.
+      const decision = decideDaemonAction(processes, {
+        ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0
+      }, {
+        requireVisible: true,
+        fixedPort: String(port) !== '0' ? String(port) : undefined,
+        maxFreshSeconds: Infinity
+      });
+      if (decision.action === 'relaunch') plain = processes.find(p => p.pid === decision.pid);
+      else if (processes.length && decision.action !== 'attach') {
+        log('未找到唯一可安全重启的可见 Codex 窗口，已跳过本次重启。');
+        return true;
+      }
+    } else {
+      plain = processes.find(proc => !proc.hasCdp);
+    }
     if (plain) {
       if (relaunch) {
-        const ok = await relaunchCodexProcess(plain.pid, target, port);
-        console.log(ok
+        const ok = await relaunchProcess(plain.pid, target, port);
+        log(ok
           ? '已优雅重启当前 Codex 并自动启用调试端口，面板将自动挂载。'
           : '等待当前 Codex 退出超时，请手动退出并重新打开 Codex。');
       } else {
-        console.log('提示：当前已打开的 Codex 尚未启用调试端口。退出并重新打开 Codex 即会自动生效，或运行 npm run setup -- --relaunch 立即重启生效。');
+        log('提示：当前已打开的 Codex 尚未启用调试端口。退出并重新打开 Codex 即会自动生效，或运行 npm run setup -- --relaunch 立即重启生效。');
       }
       return true;
     }

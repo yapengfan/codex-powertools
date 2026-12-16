@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildLaunchAgentPlist, resolveStableNodePath } from '../desktop/agent.mjs';
+import { buildLaunchAgentPlist, handleRunningPlainInstance, resolveStableNodePath } from '../desktop/agent.mjs';
 import { readActivePort, readActivePorts, resolveCodexEndpoint } from '../desktop/cdp.mjs';
 import { decideDaemonAction, findCodexProcesses, parseEtimeSeconds, pruneTrackedPids } from '../desktop/daemon.mjs';
 
@@ -240,4 +240,40 @@ test('Windows selects only a unique visible target and keeps hidden instances ou
     { action: 'relaunch', pid: 3 });
   assert.deepEqual(decideDaemonAction([plainVisible, { ...plainVisible, pid: 4 }], state, options),
     { action: 'wait_visible', reason: 'ambiguous' });
+});
+
+test('setup --relaunch uses Windows visibility and port conflict rules', async () => {
+  const hidden = { pid:1, hasWindow:false, hasCdp:false, elapsedSeconds:600 };
+  const visible = { pid:2, hasWindow:true, hasCdp:false, elapsedSeconds:600 };
+  const unknown = { ...hidden, pid:3, hasWindow:undefined };
+  const hiddenCdp = { ...hidden, pid:4, hasCdp:true, cdpPort:'9333' };
+  const visibleCdp = { ...visible, pid:5, hasCdp:true, cdpPort:'9333' };
+  for (const [processes, expected] of [
+    [[hidden, unknown], []],
+    [[hidden, visible], [2]],
+    [[visible, { ...visible, pid:6 }], []],
+    [[hiddenCdp, visible], []],
+    [[visibleCdp, visible], []],
+    [[hidden, visibleCdp], []]
+  ]) {
+    const restarted = [];
+    await handleRunningPlainInstance({}, '9333', true, {
+      platform:'win32', listProcesses:async()=>processes,
+      relaunchProcess:async pid=>{ restarted.push(pid); return true; },
+      log:()=>{}
+    });
+    assert.deepEqual(restarted, expected);
+  }
+});
+
+test('setup preserves macOS selection and does not restart without explicit request', async () => {
+  const restarted = [];
+  const options = {
+    platform:'darwin', listProcesses:async()=>[{pid:1,hasCdp:false}],
+    relaunchProcess:async pid=>{ restarted.push(pid); return true; }, log:()=>{}
+  };
+  await handleRunningPlainInstance('/Applications/ChatGPT.app','0',false,options);
+  assert.deepEqual(restarted,[]);
+  await handleRunningPlainInstance('/Applications/ChatGPT.app','0',true,options);
+  assert.deepEqual(restarted,[1]);
 });

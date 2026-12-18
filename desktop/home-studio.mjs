@@ -24,16 +24,18 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
     const pageSelector = ':is([data-app-shell-active-page],[data-app-shell-shared-local-frame])';
     const excluded = '[hidden],[inert],[aria-hidden="true"],[role="dialog"],[data-composer-placement="thread"]';
     const visible = node => !node.closest(excluded) && node.checkVisibility({ visibilityProperty:true });
-    // Reject ambiguous transitions. ChatGPT's home form shares its editor
-    // with threads, so also require the native feed and explicit home placement.
+    // Both ChatGPT forms share the markdown editor with threads. Require a
+    // native feed, an explicit home placement and only one visible editor.
     const feedSelector = '[data-home-feed-composer="true"]';
+    const codexRoot = '[data-codex-composer-root]';
+    const homeForm = 'form[data-composer-placement="home"]';
     const scope = ':scope > ' + pageSelector + ' ';
     const candidates = workspace.querySelectorAll(
-      scope + '[data-codex-composer-root][data-composer-placement="home"] [data-codex-composer], ' +
-      scope + feedSelector + ' form[data-chatgpt-composer][data-composer-placement="home"] [data-composer-markdown][contenteditable="true"]');
+      scope + codexRoot + '[data-composer-placement="home"] [data-codex-composer], ' +
+      scope + feedSelector + ' ' + homeForm + ' [data-composer-markdown][contenteditable="true"]');
     const editors = [...candidates].filter(visible);
     if (editors.length !== 1) return;
-    const composer = editors[0].closest('[data-codex-composer-root],[data-chatgpt-composer]');
+    const composer = editors[0].closest(codexRoot + ',' + homeForm);
     const page = composer.closest(pageSelector);
     if (!page || composer.dataset.composerPlacement !== 'home') return;
     // Windows home feed renders its greeting as a styled div. Scope this
@@ -45,8 +47,14 @@ export function installHomeStudio({ template, i18n, summarize, glyph, openDashbo
       node.closest(pageSelector) === page && visible(node) &&
       (node.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING));
     if (!greeting) return;
-    if (composer.hasAttribute('data-chatgpt-composer')) {
+    if (!composer.matches(codexRoot)) {
       if (!feed || !page.contains(feed) || feed.closest('form')) return;
+      // The merged Windows composer drops data-chatgpt-composer. Only accept
+      // its replacement when the feed belongs to this page's merged layout.
+      if (!composer.hasAttribute('data-chatgpt-composer')) {
+        const merged = feed.closest('[data-merged-composer-mode]');
+        if (!merged || !page.contains(merged)) return;
+      }
       // Use a separate grid row only on the known ChatGPT home layout.
       // Keep the native form and suggestions in their original DOM.
       const region = feed.closest('[class~="sm:home-composer-centered"] > [class~="sm:contents"]');

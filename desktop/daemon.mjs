@@ -284,9 +284,13 @@ export async function runDaemon(options = {}) {
           if (isWin) state.lastRelaunchAt = 0;
           try {
             const results = await mountOnce(decision.port);
-            if (results.length && results.every(r => r.visible)) options.health?.('attached');
-            if (results.some(r => r.visible)) {
-              setStatus('Codex Powertools 入口已显示');
+            // A user-collapsed sidebar has zero width. A connected entry in
+            // that sidebar must not cause a healthy update to roll back.
+            const attached = results.length > 0 && results.every(r => r.visible || (r.mounted && r.collapsed));
+            const visible = results.some(r => r.visible);
+            if (attached) options.health?.('attached');
+            if (visible || attached) {
+              setStatus(visible ? 'Codex Powertools 入口已显示' : 'Codex Powertools 入口已挂载，侧栏已折叠');
               interval = 5000;
             } else {
               setStatus('等待 Codex 侧栏出现');

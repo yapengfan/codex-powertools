@@ -9,7 +9,7 @@ function formatEvalError(reply) {
   return detail ? '页面脚本执行失败：' + detail : '页面脚本执行失败';
 }
 
-async function updatePage(url, expression) {
+async function updatePage(url, command) {
   const socket = new WebSocket(url);
   let timer;
   try {
@@ -17,16 +17,18 @@ async function updatePage(url, expression) {
       timer = setTimeout(() => reject(Error('页面调试连接超时')), 5000);
       socket.onclose = () => reject(Error('页面已关闭'));
       socket.onerror = () => reject(Error('无法连接页面调试端点'));
-      socket.onopen = () => socket.send(JSON.stringify({
-        id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true }
-      }));
+      socket.onopen = () => {
+        try { socket.send(command); }
+        catch (err) { reject(err); }
+      };
       socket.onmessage = ({ data }) => {
         let reply;
         try { reply = JSON.parse(data); }
         catch { reject(Error('无法解析页面调试响应')); return; }
-        if (reply.id !== 1) return;
+        if (reply?.id !== 1) return;
         if (reply.error || reply.result?.exceptionDetails) reject(Error(formatEvalError(reply)));
-        else resolve(reply.result?.result?.value);
+        else if (reply.result?.result?.value == null) reject(Error('页面未返回结果'));
+        else resolve(reply.result.result.value);
       };
     });
   } finally {
@@ -168,13 +170,19 @@ export async function resolveCodexEndpoint(port, {
 
 export async function runOnCodexPages(port, pageFunction, argument, rendererHelpers = []) {
   const { host, targets } = await resolveCodexEndpoint(port);
-  const results = [];
-  for (const target of targets) {
+  const args = [JSON.stringify(argument), ...rendererHelpers.map(fn => fn.toString())];
+  const expression = '(' + pageFunction.toString() + ')(' + args.join(',') + ')';
+  const command = JSON.stringify({
+    id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true }
+  });
+  // A window may disappear between /json/list and evaluation. Dispatch to
+  // every validated page now and retry unavailable pages on the next poll.
+  const results = await Promise.allSettled(targets.map(async target => {
     const url = new URL(target.webSocketDebuggerUrl);
     if (url.protocol !== 'ws:' || url.host !== host || !url.pathname.startsWith('/devtools/page/')) throw Error('页面端点不匹配');
-    const args = [JSON.stringify(argument), ...rendererHelpers.map(fn => fn.toString())];
-    const expression = '(' + pageFunction.toString() + ')(' + args.join(',') + ')';
-    results.push(await updatePage(url.href, expression));
-  }
-  return results;
+    return updatePage(url.href, command);
+  }));
+  const successful = results.filter(result => result.status === 'fulfilled');
+  if (!successful.length) throw results[0].reason;
+  return successful.map(result => result.value);
 }

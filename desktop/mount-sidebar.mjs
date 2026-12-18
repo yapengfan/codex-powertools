@@ -47,7 +47,7 @@ export function probeSidebar(expected) {
     && existing.currentGeneratedAt === expected.currentGeneratedAt;
   existing.syncLocale?.(expected.codexLocale);
   const action = existing.syncUpdates?.(expected.updates);
-  return { mounted: true, visible: existing.visible(), upToDate, action, cycle: existing.syncCycle?.(expected.cycleResult) };
+  return { ...existing.entryState(), upToDate, action, cycle: existing.syncCycle?.(expected.cycleResult) };
 }
 
 export async function createSidebarMounter(values = {}) {

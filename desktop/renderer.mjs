@@ -14,7 +14,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     previous.syncLocale?.(payload.codexLocale);
     previous.update(report, currentReport, payload.revision);
     const action = previous.syncUpdates?.(payload.updates);
-    return { mounted: true, visible: previous.visible(), cycle: previous.syncCycle(payload.cycleResult), action };
+    return { ...previous.entryState(), cycle: previous.syncCycle(payload.cycleResult), action };
   }
   const reopen = previous?.isOpen();
   const state = previous?.state?.();
@@ -904,6 +904,15 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   let accountDays = [0,90,30,7].includes(state?.accountDays) ? state.accountDays : 0;
   const overviewReport = () => withLiveQuota(usage === 'total' ? report : currentReport);
   let studio;
+  function entryWorkspace() {
+    const workspace = entry.closest('[data-app-shell-workspace]');
+    if (workspace) return workspace;
+    // The responsive shell moves the collapsed sidebar outside the workspace.
+    // Stay inside its own frame and wait out ambiguous page transitions.
+    const frame = entry.closest('[data-app-shell-frame]');
+    const siblings = frame?.querySelectorAll(':scope > [data-app-shell-workspace]');
+    return siblings?.length === 1 ? siblings[0] : null;
+  }
   function syncHomeStudio() {
     if (!appearance.homeStudioEnabled) {
       studio?.dispose();
@@ -919,7 +928,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
         open();
       }
     });
-    studio.sync(host.isConnected ? null : entry.closest('[data-app-shell-workspace]'), currentReport, report);
+    studio.sync(host.isConnected ? null : entryWorkspace(), currentReport, report);
   }
   const languageSelect = $('#language-preference');
   if (languageSelect) {
@@ -1038,7 +1047,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
 
   function open() {
     hideTip();
-    const workspace = entry.closest('[data-app-shell-workspace]');
+    const workspace = entryWorkspace();
     if (!workspace?.querySelector(`:scope > ${workspacePage}`)) return;
     workspace.append(host);
     syncHomeStudio();
@@ -1117,9 +1126,10 @@ export function installSidebar(payload, installRecords, installAppearance, mount
   const observer = new MutationObserver(schedule);
   i18n.subscribe(schedule);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [
-    'data-sidebar-primary-navigation','data-sidebar-nav-list','data-app-navigation-rail','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
+    'data-sidebar-primary-navigation','data-sidebar-nav-list','data-app-navigation-rail','data-app-shell-sidebar-open','aria-haspopup','data-sidebar-destination','aria-label','hidden','inert','aria-hidden',
     'title','role','data-app-action-sidebar-thread-active','data-app-shell-active-page','data-app-shell-shared-local-frame',
-    'data-home-feed-composer','data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
+    'data-app-shell-frame','data-app-shell-workspace',
+    'data-home-feed-composer','data-merged-composer-mode','data-chatgpt-composer','data-codex-composer-root','data-codex-composer','data-composer-placement',
     'data-composer-surface-variant','data-composer-markdown','contenteditable','class'] });
   observer.observe(document.documentElement,{ attributes:true, attributeFilter:['class','style','data-theme','lang'] });
   mount();
@@ -1130,6 +1140,13 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     generatedAt: report.generatedAt,
     currentGeneratedAt: currentReport.generatedAt,
     visible: () => entry.getBoundingClientRect().width > 0,
+    entryState() {
+      return {
+        mounted: entry.isConnected,
+        visible: api.visible(),
+        collapsed: !!entry.closest('#app-shell-sidebar')?.closest('[data-app-shell-sidebar-open="false"]')
+      };
+    },
     revision: payload.revision,
     update(next, nextCurrent, revision) {
       if (revision && revision === api.revision) return;
@@ -1182,7 +1199,7 @@ export function installSidebar(payload, installRecords, installAppearance, mount
     open();
     host.scrollTop = state?.scrollTop ?? 0;
   }
-  return { mounted: entry.isConnected, cycle: syncCycle(payload.cycleResult), visible: entry.getBoundingClientRect().width > 0 };
+  return { ...api.entryState(), cycle: syncCycle(payload.cycleResult) };
 }
 
 // The daemon polls all windows. Only the foreground window should show the notice.

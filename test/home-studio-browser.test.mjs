@@ -5,7 +5,7 @@ import test from 'node:test';
 import { mockReport } from '../scripts/home-studio-fixture.mjs';
 import { previewHtml } from '../scripts/home-studio-preview.mjs';
 
-test('Home Studio in the mock Codex shell: filters, appearance, navigation and disposal', async t => {
+async function previewWindows(t, viewport = { width:1280, height:900 }) {
   let chromium;
   try { ({ chromium } = createRequire(import.meta.url)('playwright')); }
   catch (err) {
@@ -21,17 +21,28 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   const html = await previewHtml();
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  page.setDefaultTimeout(5000);
+  const context = await browser.newContext({ viewport });
+  context.setDefaultTimeout(5000);
   const errors = [];
-  page.on('pageerror', err => errors.push(err.message));
+  t.after(() => assert.deepEqual(errors, []));
   const url = 'http://localhost/home-studio.html';
-  await page.route('**/*', route => {
+  await context.route('**/*', route => {
     if (route.request().url() === url) return route.fulfill({ contentType:'text/html', body:html });
     errors.push('Unexpected request to ' + route.request().url());
     return route.abort();
   });
-  await page.goto(url);
+  return async () => {
+    const page = await context.newPage();
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(url);
+    return page;
+  };
+}
+
+test('Home Studio in the mock Codex shell: filters, appearance, navigation and disposal', async t => {
+  const openWindow = await previewWindows(t);
+  if (!openWindow) return;
+  const page = await openWindow();
   const home = page.locator('#codex-powertools-home-studio');
   const composer = page.locator('[data-codex-composer-root][data-composer-placement="home"]');
   const entry = page.locator('#codex-powertools-entry');
@@ -267,6 +278,35 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   });
   const pinned = page.locator('[data-sidebar-primary-navigation] #codex-powertools-entry');
   await pinned.waitFor();
+  const entryState = () => page.evaluate(() => window[Symbol.for('codex-powertools.sidebar')].entryState());
+  const sidebar = page.locator('#app-shell-sidebar');
+  // Collapsing the responsive sidebar moves it out of the workspace.
+  await sidebar.evaluate(el => {
+    const workspace = el.closest('[data-app-shell-workspace]');
+    const frame = workspace.parentElement;
+    frame.dataset.appShellFrame = '';
+    frame.dataset.appShellSidebarOpen = 'false';
+    workspace.before(el);
+    el.style.display = 'none';
+  });
+  await settled();
+  assert.deepEqual(await entryState(), { mounted:true, visible:false, collapsed:true });
+  await home.waitFor();
+  await sidebar.evaluate(el => {
+    const other = document.createElement('div');
+    other.dataset.appShellWorkspace = '';
+    el.after(other);
+  });
+  await detached();
+  await sidebar.evaluate(el => {
+    el.nextElementSibling.remove();
+    el.parentElement.dataset.appShellSidebarOpen = 'true';
+    el.parentElement.querySelector('[data-app-shell-workspace]').prepend(el);
+  });
+  await home.waitFor();
+  assert.deepEqual(await entryState(), { mounted:true, visible:false, collapsed:false });
+  await sidebar.evaluate(el => { el.style.display = ''; });
+  assert.deepEqual(await entryState(), { mounted:true, visible:true, collapsed:false });
   await pinned.evaluate(el => el.remove());
   await pinned.waitFor();
   assert.equal(await entry.count(), 1);
@@ -280,6 +320,7 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
     return () => slot.replaceWith(replacement);
   });
   await detached();
+  assert.equal((await entryState()).mounted, false);
   await restoreNav.evaluate(restore => restore());
   await home.waitFor();
   assert.equal(await entry.count(), 1);
@@ -288,5 +329,72 @@ test('Home Studio in the mock Codex shell: filters, appearance, navigation and d
   await settled();
   assert.equal(await home.count(), 0);
   assert.equal(await entry.count(), 0);
-  assert.deepEqual(errors, []);
+});
+
+test('Codex and merged ChatGPT homes mount independently in two windows', async t => {
+  const openWindow = await previewWindows(t, { width:854, height:1019 });
+  if (!openWindow) return;
+  const [left, right] = await Promise.all([openWindow(), openWindow()]);
+  const home = '#codex-powertools-home-studio';
+  const entry = '#codex-powertools-entry';
+  const checkWindow = async page => {
+    await page.locator(home).waitFor();
+    assert.equal(await page.locator(home).count(), 1);
+    assert.equal(await page.locator(home + ' .heatmap .cell').count(), 182);
+    assert.equal(await page.locator(entry).count(), 1);
+    assert.ok(await page.locator(entry).isVisible());
+  };
+  await checkWindow(left);
+  await checkWindow(right);
+  // The merged Windows form has no data-chatgpt-composer attribute.
+  await right.locator('.center').evaluate(el => {
+    el.dataset.mergedComposerMode = 'work';
+    el.innerHTML = `
+      <div class="sm:home-composer-centered" style="display:grid;height:800px">
+        <div class="heading-xl">Welcome</div>
+        <div class="sm:contents" style="display:contents">
+          <div class="sm:row-start-2">
+            <div data-home-feed-composer="true">
+              <form data-thread-find-composer="true" data-composer-placement="home">
+                <div contenteditable="true" data-composer-markdown>draft</div>
+              </form>
+            </div>
+          </div>
+          <div class="sm:row-start-3" style="grid-row:3"><button>Suggestion</button></div>
+        </div>
+      </div>`;
+  });
+  const form = right.locator('form');
+  const editor = await form.locator('[contenteditable]').elementHandle();
+  const suggestion = await right.getByRole('button', { name:'Suggestion' }).elementHandle();
+  await checkWindow(right);
+  assert.ok(await right.locator(home).evaluate(el => el.parentElement.classList.contains('sm:home-composer-centered')));
+  const panel = await right.locator(home).boundingBox();
+  assert.ok(panel.y + panel.height <= (await form.boundingBox()).y);
+
+  await left.selectOption('#page', 'thread');
+  await left.locator(home).waitFor({ state:'detached' });
+  assert.ok(await left.locator(entry).isVisible());
+  await checkWindow(right);
+  await left.selectOption('#page', 'home');
+  await checkWindow(left);
+
+  // A markdown form alone, including in a feed, must not be treated as a home.
+  for (const [node, property, invalid, valid] of [
+    [form, 'composerPlacement', 'thread', 'home'],
+    [right.locator('[data-home-feed-composer]'), 'homeFeedComposer', 'false', 'true'],
+    [right.locator('.center'), 'mergedComposerMode', null, 'work']
+  ]) {
+    await node.evaluate((el, [key, value]) => {
+      if (value === null) delete el.dataset[key];
+      else el.dataset[key] = value;
+    }, [property, invalid]);
+    await right.locator(home).waitFor({ state:'detached' });
+    assert.ok(await right.locator(entry).isVisible());
+    await checkWindow(left);
+    await node.evaluate((el, [key, value]) => { el.dataset[key] = value; }, [property, valid]);
+    await checkWindow(right);
+  }
+  assert.ok(await editor.evaluate(el => el.isConnected && el.innerText === 'draft' && !!el.closest('form')));
+  assert.ok(await suggestion.evaluate(el => el.isConnected && !!el.closest('[class~="sm:row-start-3"]')));
 });

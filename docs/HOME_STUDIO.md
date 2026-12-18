@@ -6,7 +6,7 @@
 
 ## 模拟预览
 
-以下截图来自 Chromium 模拟页面，使用合成数据。Windows Codex 桌面客户端的真实挂载尚待验证。
+以下截图来自 Chromium 模拟页面，使用合成数据。Windows 多窗口验收步骤见下文。
 
 | 深色 · 中文概览 | 浅色 · English 趋势 |
 | --- | --- |
@@ -23,7 +23,7 @@
 在 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch feature/home-studio https://github.com/yapengfan/codex-powertools.git "$HOME\.codex-powertools-studio"
+git clone --branch main https://github.com/yapengfan/codex-powertools.git "$HOME\.codex-powertools-studio"
 Set-Location "$HOME\.codex-powertools-studio"
 npm run setup
 npm run status
@@ -43,7 +43,9 @@ npm run status
 
 ## 挂载与验证
 
-只在当前工作区内有唯一可见的首页编辑器和前置可见问候语时插入 Shadow DOM。Codex 使用带 home 标记的专用编辑器，在 Windows 首页信息流内也识别 div.heading-xl。ChatGPT 需要首页信息流、标记为 home 的原生 ChatGPT 表单和可编辑的 Markdown 输入框。看板放在表单外，不修改原生图表或消息。进入会话、页面不明确或打开完整看板时撤下宿主。两种模式共用开关，显示的都是本机 Codex 统计。
+只在当前工作区内有唯一可见的首页编辑器和前置可见问候语时插入 Shadow DOM。Codex 使用带 home 标记的专用编辑器，在 Windows 首页信息流内也识别 div.heading-xl。ChatGPT 需要首页信息流、标记为 home 的表单和可编辑的 Markdown 输入框。新版表单缺少 `data-chatgpt-composer` 时，还要确认信息流位于当前页面的 `data-merged-composer-mode` 容器中。看板放在表单外，不修改原生图表或消息。进入会话、页面不明确或打开完整看板时撤下宿主。
+
+同一客户端的多个窗口共用首页开关，各窗口独立判断是否显示看板。守护并行检查同一 CDP 端口上的桌面页面。某个窗口关闭或暂时无响应时，其余窗口仍能挂载。侧栏折叠时会保留已挂载的入口，展开即可看到。只有原生侧栏明确标记为折叠且入口仍连接在页面上时，才允许零宽度入口通过安装检查。
 
 运行 `npm test`。有 Playwright 和 Chromium 时会自动运行浏览器集成用例，缺少它们时该用例会明确跳过。开发环境可用 `npm install --no-save --package-lock=false playwright` 和 `npx playwright install chromium` 准备测试，也可用 `CHROME_BIN` 指定本机 Chromium 路径。它们只用于测试。
 
@@ -52,6 +54,7 @@ npm run status
 1. 在实际 Codex 新会话检查欢迎语、看板、输入框的顺序。客户端版本可能使用不同的标题或输入框标记，无法确认时组件会保持隐藏。
 2. 切换聊天记录、ChatGPT、工作区、侧栏折叠和完整看板，再返回新会话，检查无残留或重复挂载，输入、快捷键和已有动效正常。
 3. 核对系统缩放、浅深色和中英文，使用本机日志和真实额度核对数值与刷新。关闭开关并重启，检查开关和其他设置独立保存。
+4. 通过「文件 → 新建窗口」分别打开 ChatGPT 和 Codex 首页。确认各窗口都有一个侧栏入口和一张看板。只在一侧切换模式、进入会话或打开完整看板，检查另一侧保持原状。关闭其中一个窗口，再新建窗口，检查自动挂载。
 
 ## 回滚
 

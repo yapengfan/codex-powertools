@@ -400,26 +400,48 @@ test('automatic takeover cancels on user quit, PID reuse, port conflict or concu
   const blocked = createServer();
   t.after(() => blocked.close());
   await new Promise(resolve => blocked.listen(0, '127.0.0.1', resolve));
-  for (const scenario of ['quit','lost','hidden','reused','occupied','concurrent','normal']) {
+  for (const scenario of ['quit','lost','hidden','reused','late-reuse','lost-at-kill','occupied','concurrent','normal']) {
     const calls = [];
     let alive = true;
     const ok = await relaunchWindowsCodexProcess(42, target, scenario === 'occupied' ? String(blocked.address().port) : '0', {
       expectedProcess, isAliveImpl: () => alive, graceTimeoutMs:0,
       listImpl: async () => alive ? [{ ...expectedProcess, hasWindow:scenario !== 'hidden',
-        creationMs:scenario === 'reused' ? 11 : 10 }] : scenario === 'concurrent' ? [{pid:99}] : [],
+        creationMs:scenario === 'reused' || (scenario === 'late-reuse' && calls.length) ? 11 : 10 }] : scenario === 'concurrent' ? [{pid:99}] : [],
       execFileImpl: async (_, args) => {
-        const force = args.includes('/F');
-        calls.push(force ? 'force' : 'close');
-        if (force || scenario === 'quit' || scenario === 'lost') alive = false;
+        assert.deepEqual(args, ['/PID','42'], 'no tree kill on automatic takeover');
+        calls.push('close');
+        if (scenario === 'quit' || scenario === 'lost') alive = false;
         if (scenario === 'lost') throw Error('PID already gone');
+      },
+      killImpl: (pid, signal) => {
+        assert.equal(pid, 42);
+        assert.equal(signal, 'SIGKILL');
+        calls.push('force');
+        alive = false;
+        if (scenario === 'lost-at-kill') throw Object.assign(Error('user quit'), {code:'ESRCH'});
+        return true;
       },
       delayImpl: async () => {},
       launchImpl: async () => calls.push('launch')
     });
     assert.equal(ok, scenario === 'normal', scenario);
-    const expected = { quit:['close'], lost:['close'], concurrent:['close','force'], normal:['close','force','launch'] };
+    const expected = { quit:['close'], lost:['close'], 'late-reuse':['close'], 'lost-at-kill':['close','force'],
+      concurrent:['close','force'], normal:['close','force','launch'] };
     assert.deepEqual(calls, expected[scenario] ?? [], scenario);
   }
+});
+
+test('stopWindowsSupervisor never terminates an unrelated process that reused a stale PID', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'codex-stop-stale-'));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  await writeFile(path.join(root,'supervisor.pid'), JSON.stringify({supervisorPid:25756,childPid:25636}));
+  const calls = [];
+  assert.equal(await stopWindowsSupervisor(root,10,{
+    findRuntimePidsImpl: async () => [],
+    isAliveImpl: pid => pid === 25756,
+    execFileImpl: async (...args) => calls.push(args)
+  }), true);
+  assert.deepEqual(calls, []);
 });
 
 test('stopWindowsSupervisor sweeps orphaned runtime PIDs and cleans lock/pid files', async t => {

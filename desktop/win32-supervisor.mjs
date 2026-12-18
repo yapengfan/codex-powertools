@@ -1,6 +1,6 @@
 // Stand-alone Windows background supervisor. Keeps launcher.mjs alive across self-update restarts
 // without requiring admin privileges or a visible console window.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,6 +16,29 @@ function isProcessAlive(pid) {
   } catch (err) {
     return err.code === 'EPERM';
   }
+}
+
+function windowsProcessStart(pid) {
+  if (process.platform !== 'win32') return null;
+  const result = execFileSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-Command',
+    `$ErrorActionPreference = 'Stop'; [DateTimeOffset]::new((Get-Process -Id ${pid}).StartTime).ToUnixTimeMilliseconds()`
+  ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  return Number(result.trim());
+}
+
+function hasLiveOwner(owner, processStart) {
+  const pid = owner?.supervisorPid;
+  if (pid === process.pid || !isProcessAlive(pid)) return false;
+  // After a reboot Windows may assign a stale supervisor PID to another app.
+  // Only reclaim a live PID's record when its creation time proves reuse.
+  if (Number.isFinite(owner.startedAt)) {
+    try {
+      const created = processStart(pid);
+      if (Number.isFinite(created) && created > owner.startedAt) return false;
+    } catch {}
+  }
+  return true;
 }
 
 function readPidState(pidFile) {
@@ -62,7 +85,7 @@ function sameFile(a, b) {
   }
 }
 
-async function acquireSupervisorLock(lockFile) {
+async function acquireSupervisorLock(lockFile, processStart) {
   mkdirSync(path.dirname(lockFile), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -84,9 +107,10 @@ async function acquireSupervisorLock(lockFile) {
           }
         } catch {}
       }
-      if (owner && owner.supervisorPid !== process.pid && isProcessAlive(owner.supervisorPid)) {
-        return false;
-      }
+      if (hasLiveOwner(owner, processStart)) return false;
+      // Another supervisor may have reclaimed the lock during the query.
+      const current = readPidState(lockFile);
+      if (current?.supervisorPid !== owner?.supervisorPid || current?.startedAt !== owner?.startedAt) continue;
       removeFileQuietly(lockFile);
     }
   }
@@ -101,13 +125,14 @@ export async function runSupervisor({
   lockFile = path.join(root, 'supervisor.lock'),
   stopFile = path.join(root, 'stop.signal'),
   nodePath = process.execPath,
-  daemonArgs = process.argv.slice(2)
+  daemonArgs = process.argv.slice(2),
+  processStart = windowsProcessStart
 } = {}) {
   const existing = readPidState(pidFile);
-  if (existing && existing.supervisorPid !== process.pid && isProcessAlive(existing.supervisorPid)) {
+  if (hasLiveOwner(existing, processStart)) {
     return;
   }
-  if (!(await acquireSupervisorLock(lockFile))) {
+  if (!(await acquireSupervisorLock(lockFile, processStart))) {
     return;
   }
   writePidState(pidFile, {

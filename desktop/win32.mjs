@@ -710,16 +710,30 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
     }
   }
 
-  // On Windows, WM_CLOSE usually hides the app in the tray. An actual
-  // exit during that grace period may instead be the user's Quit.
-  if (expectedProcess && !isAliveImpl(pid)) return false;
-  if (isAliveImpl(pid)) {
+  // WM_CLOSE normally hides the fresh window. A natural exit during the
+  // grace period must never count as permission to launch a replacement.
+  if (expectedProcess) {
+    if (!isAliveImpl(pid)) return false;
+    const remaining = await listImpl(target);
+    if (remaining.length !== 1 || remaining[0].pid !== pid ||
+        remaining[0].creationMs !== expectedProcess.creationMs || remaining[0].hasCdp) return false;
+    // taskkill /T can report 128 after killing the parent if any transient
+    // Chromium helper vanishes. Require success on the exact main PID only.
+    try {
+      if (!killImpl(pid, 'SIGKILL')) return false;
+    } catch (err) {
+      if (err.code === 'ESRCH') return false;
+      throw err;
+    }
+  } else if (isAliveImpl(pid)) {
     try {
       await execFileImpl('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
     } catch {
       if (!isAliveImpl(pid)) return false;
       try { killImpl(pid, 'SIGKILL'); } catch {}
     }
+  }
+  if (isAliveImpl(pid)) {
     const forceDeadline = Date.now() + forceTimeoutMs;
     while (Date.now() < forceDeadline) {
       if (!isAliveImpl(pid)) break;
@@ -741,7 +755,7 @@ $ids = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object 
   $_.ProcessId -ne $self -and $_.CommandLine
 } | Where-Object {
   $cmd = $_.CommandLine.Replace('/', '\\').ToLowerInvariant()
-  $cmd.Contains($root) -and ($cmd.Contains('supervisor.mjs') -or $cmd.Contains('launcher.mjs'))
+  $cmd.Contains($root + '\\supervisor.mjs') -or $cmd.Contains($root + '\\launcher.mjs')
 } | ForEach-Object { [int]$_.ProcessId })
 ConvertTo-Json -InputObject @($ids) -Compress
 `;
@@ -837,9 +851,10 @@ export async function stopWindowsSupervisor(runtimeRoot, timeoutMs = 6000, optio
   await mkdir(runtimeRoot, { recursive: true }).catch(() => {});
   await writeFile(stopFile, String(Date.now()), 'utf8').catch(() => {});
 
-  const state = await readWindowsSupervisorState(runtimeRoot);
-  const discovered = await findRuntimePidsImpl(runtimeRoot).catch(() => []);
-  const pidSet = new Set([state.childPid, state.supervisorPid, ...discovered]
+  // A previous login's supervisor.pid can now refer to an unrelated
+  // Windows process. Only matching Node runtime commands may be stopped.
+  const discovered = await findRuntimePidsImpl(runtimeRoot);
+  const pidSet = new Set(discovered
     .filter(pid => Number.isInteger(pid) && pid > 0 && pid !== process.pid));
   const pids = [...pidSet];
 
@@ -850,7 +865,7 @@ export async function stopWindowsSupervisor(runtimeRoot, timeoutMs = 6000, optio
   }
 
   for (const pid of pids) {
-    if (isAliveImpl(pid)) {
+    if (isAliveImpl(pid) && (await findRuntimePidsImpl(runtimeRoot)).includes(pid)) {
       await execFileImpl('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }).catch(() => {});
     }
   }

@@ -1,7 +1,6 @@
-import { createServer } from 'node:net';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { discoverWindowsCodexTarget, launchWindowsCodexWithCdp, listWindowsCodexProcesses } from './win32.mjs';
+import { discoverWindowsCodexTarget, launchWindowsCodexWithCdp, launchWindowsIfIdle, listWindowsCodexProcesses } from './win32.mjs';
 
 // Run only from the opt-in login script. Never restart an existing conversation.
 export async function launchAtLogin({ port, app }, {
@@ -13,19 +12,7 @@ export async function launchAtLogin({ port, app }, {
   const target = await discover(app);
   if (!target) return 'no-target';
   if ((await list(target)).length) return 'already-running';
-  const probe = createServer();
-  try {
-    await new Promise((resolve, reject) => {
-      probe.once('error', reject);
-      probe.listen(Number(port), '127.0.0.1', resolve);
-    });
-  } catch (error) {
-    if (error.code === 'EADDRINUSE' || error.code === 'EACCES') return 'port-unavailable';
-    throw error;
-  }
-  await new Promise(resolve => probe.close(resolve));
-  await launch(target, port);
-  return 'launched';
+  return launchWindowsIfIdle(target, port, { list, launch });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

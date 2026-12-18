@@ -234,12 +234,30 @@ test('Windows selects only a unique visible target and keeps hidden instances ou
   const visible = { pid: 2, hasWindow: true, hasCdp: true, cdpPort: '9333', elapsedSeconds: 2 };
   const plainVisible = { pid: 3, hasWindow: true, hasCdp: false, elapsedSeconds: 2 };
 
+  assert.deepEqual(decideDaemonAction([], state, options), { action: 'idle' });
+  assert.deepEqual(decideDaemonAction([plainVisible], state, options),
+    { action: 'relaunch', pid: 3 });
   assert.deepEqual(decideDaemonAction([hidden, visible], state, options),
     { action: 'attach', pid: 2, port: '9333' });
-  assert.deepEqual(decideDaemonAction([hidden, plainVisible], state, options),
-    { action: 'relaunch', pid: 3 });
+  for (const background of [hidden, { ...hidden, cdpPort: '9333' }, { ...hidden, hasCdp: false, cdpPort: undefined }]) {
+    assert.deepEqual(decideDaemonAction([background, plainVisible], state, options),
+      { action: 'wait_restart', pid: 3, reason: 'conflict' });
+  }
   assert.deepEqual(decideDaemonAction([plainVisible, { ...plainVisible, pid: 4 }], state, options),
     { action: 'wait_visible', reason: 'ambiguous' });
+});
+
+test('Windows ignores repeated short-lived activations while the active client remains on 9333', () => {
+  const state = { ignoredPids: new Set(), handledPids: new Set(), lastRelaunchAt: 0 };
+  const options = { requireVisible: true, fixedPort: '9333' };
+  const active = { pid: 10, hasWindow: true, hasCdp: true, cdpPort: '9333', elapsedSeconds: 3600 };
+  const attach = { action: 'attach', pid: 10, port: '9333' };
+  for (const pid of [11, 12]) {
+    const activation = { pid, hasWindow: true, hasCdp: false, elapsedSeconds: 1 };
+    assert.deepEqual(decideDaemonAction([activation, active], state, options), attach);
+    assert.deepEqual(decideDaemonAction([active], state, options), attach);
+  }
+  assert.deepEqual(decideDaemonAction([], state, options), { action: 'idle' });
 });
 
 test('setup --relaunch uses Windows visibility and port conflict rules', async () => {
@@ -250,7 +268,9 @@ test('setup --relaunch uses Windows visibility and port conflict rules', async (
   const visibleCdp = { ...visible, pid:5, hasCdp:true, cdpPort:'9333' };
   for (const [processes, expected] of [
     [[hidden, unknown], []],
-    [[hidden, visible], [2]],
+    [[visible], [2]],
+    [[hidden, visible], []],
+    [[{ ...hiddenCdp, cdpPort:'9222' }, visible], []],
     [[visible, { ...visible, pid:6 }], []],
     [[hiddenCdp, visible], []],
     [[visibleCdp, visible], []],

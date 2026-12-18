@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
@@ -78,6 +79,10 @@ test('findWindowsCodexProcesses filters Electron helpers, preview profiles, and 
   ]);
 
   const procs = findWindowsCodexProcesses(raw, null, nowMs);
+  const [plain] = JSON.parse(raw);
+  for (const flag of ['"--type=renderer"', '"--user-data-dir=C:\\My Preview"']) {
+    assert.deepEqual(findWindowsCodexProcesses([{ ...plain, commandLine:plain.commandLine+' '+flag }]), []);
+  }
   assert.deepEqual(
     procs.map(p => ({ pid: p.pid, hasCdp: p.hasCdp, cdpPort: p.cdpPort, elapsed: p.elapsedSeconds })),
     [
@@ -283,6 +288,7 @@ test('prepareInstall stages supervisor.mjs alongside launcher.mjs and runSupervi
 
 test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-kill before relaunching', async () => {
   const target = { kind: 'exe', executablePath: 'C:\\Codex\\Codex.exe', exeName: 'Codex.exe' };
+  const processList = (pid, alive) => async () => alive() ? [{ pid }] : [];
 
   // 1. Graceful WM_CLOSE succeeds and process exits within grace window: no /T /F needed.
   {
@@ -290,6 +296,7 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
     let alive = true;
     const launched = [];
     const ok = await relaunchWindowsCodexProcess(1001, target, '0', {
+      listImpl: processList(1001, () => alive),
       execFileImpl: async (cmd, args) => {
         calls.push([cmd, args]);
         alive = false;
@@ -309,6 +316,7 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
     let alive = true;
     const launched = [];
     const ok = await relaunchWindowsCodexProcess(13304, target, '0', {
+      listImpl: processList(13304, () => alive),
       execFileImpl: async (cmd, args) => {
         calls.push([cmd, args]);
         if (!args.includes('/F')) throw Error('This process can only be terminated forcefully (with /F option).');
@@ -331,7 +339,8 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
     const calls = [];
     let alive = true;
     const launched = [];
-    const ok = await relaunchWindowsCodexProcess(63408, target, '9222', {
+    const ok = await relaunchWindowsCodexProcess(63408, target, '0', {
+      listImpl: processList(63408, () => alive),
       execFileImpl: async (cmd, args) => {
         calls.push([cmd, args]);
         if (args.includes('/F')) alive = false;
@@ -347,7 +356,7 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
       ['taskkill.exe', ['/PID', '63408']],
       ['taskkill.exe', ['/PID', '63408', '/T', '/F']]
     ]);
-    assert.deepEqual(launched, [[target, '9222']]);
+    assert.deepEqual(launched, [[target, '0']]);
   }
 
   // 4. Both taskkill attempts fail -> fallback to SIGKILL; if still alive, return false without relaunch.
@@ -355,6 +364,7 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
     const killed = [];
     let launched = false;
     const ok = await relaunchWindowsCodexProcess(7777, target, '0', {
+      listImpl: processList(7777, () => true),
       execFileImpl: async () => { throw Error('Access is denied'); },
       isAliveImpl: () => true,
       killImpl: (pid, sig) => { killed.push([pid, sig]); },
@@ -381,6 +391,34 @@ test('relaunchWindowsCodexProcess stops gracefully or escalates to tree force-ki
     assert.equal(ok, false);
     assert.deepEqual(calls, []);
     assert.equal(launched, false);
+  }
+});
+
+test('automatic takeover cancels on user quit, PID reuse, port conflict or concurrent activation', async t => {
+  const target = { kind:'exe', executablePath:'C:\\Codex\\Codex.exe' };
+  const expectedProcess = { pid:42, hasWindow:true, hasCdp:false, creationMs:10, elapsedSeconds:2 };
+  const blocked = createServer();
+  t.after(() => blocked.close());
+  await new Promise(resolve => blocked.listen(0, '127.0.0.1', resolve));
+  for (const scenario of ['quit','lost','hidden','reused','occupied','concurrent','normal']) {
+    const calls = [];
+    let alive = true;
+    const ok = await relaunchWindowsCodexProcess(42, target, scenario === 'occupied' ? String(blocked.address().port) : '0', {
+      expectedProcess, isAliveImpl: () => alive, graceTimeoutMs:0,
+      listImpl: async () => alive ? [{ ...expectedProcess, hasWindow:scenario !== 'hidden',
+        creationMs:scenario === 'reused' ? 11 : 10 }] : scenario === 'concurrent' ? [{pid:99}] : [],
+      execFileImpl: async (_, args) => {
+        const force = args.includes('/F');
+        calls.push(force ? 'force' : 'close');
+        if (force || scenario === 'quit' || scenario === 'lost') alive = false;
+        if (scenario === 'lost') throw Error('PID already gone');
+      },
+      delayImpl: async () => {},
+      launchImpl: async () => calls.push('launch')
+    });
+    assert.equal(ok, scenario === 'normal', scenario);
+    const expected = { quit:['close'], lost:['close'], concurrent:['close','force'], normal:['close','force','launch'] };
+    assert.deepEqual(calls, expected[scenario] ?? [], scenario);
   }
 });
 
@@ -432,7 +470,7 @@ test('runSupervisor exits immediately when another live supervisor holds supervi
   await assert.rejects(() => readFile(marker, 'utf8'));
 });
 
-test('launchWindowsCodexWithCdp falls back cleanly when AppExecutionAlias spawn fails with EACCES', async () => {
+test('MSIX launches share the Start menu profile and never use the alternate alias', async () => {
   const target = {
     kind: 'msix',
     packageName: 'OpenAI.Codex',
@@ -441,43 +479,40 @@ test('launchWindowsCodexWithCdp falls back cleanly when AppExecutionAlias spawn 
     relativeExecutable: 'app\\Codex.exe',
     executablePath: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0_x64__2p2nqsd0c76g0\\app\\Codex.exe',
     exeName: 'Codex.exe',
-    executionAliasPath: 'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\Codex.exe'
+    executionAliasPath: 'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\chatgpt-desktop.exe'
   };
 
-  const failingSpawn = () => {
-    const child = new EventEmitter();
-    queueMicrotask(() => child.emit('error', Object.assign(Error('EACCES'), { code: 'EACCES' })));
-    return child;
-  };
-
-  // Fallback to PowerShell Start-Process on the AppExecutionAlias.
-  const psCalls = [];
-  const res1 = await launchWindowsCodexWithCdp(target, '0', {
-    fileExistsImpl: async () => true,
-    spawnImpl: failingSpawn,
-    runPowerShellImpl: async (script, env) => { psCalls.push({ script, env }); return ''; }
+  const calls = [];
+  const result = await launchWindowsCodexWithCdp(target, '9333', {
+    spawnImpl: () => assert.fail('MSIX should preserve its app identity'),
+    runPowerShellImpl: async (script, env) => { calls.push({ script, env }); return '123'; }
   });
-  assert.equal(res1.method, 'alias-shell');
-  assert.equal(psCalls.length, 1);
-  assert.match(psCalls[0].script, /Start-Process/);
-  assert.equal(psCalls[0].env.PT_EXE, target.executionAliasPath);
-  assert.equal(psCalls[0].env.PT_ARGS, '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0');
-
-  // If Start-Process on the alias also fails, fall back to Invoke-CommandInDesktopPackage.
-  const psCalls2 = [];
-  const res2 = await launchWindowsCodexWithCdp(target, '9222', {
-    fileExistsImpl: async () => true,
-    spawnImpl: failingSpawn,
-    runPowerShellImpl: async (script, env) => {
-      psCalls2.push({ script, env });
-      if (script.includes('Start-Process')) throw Error('alias failed');
-      return '';
-    }
+  assert.equal(result.method, 'app-id');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].script, /ActivateApplication/);
+  assert.deepEqual(calls[0].env, {
+    PT_AUMID:'OpenAI.Codex_2p2nqsd0c76g0!App',
+    PT_ARGS:'--remote-debugging-address=127.0.0.1 --remote-debugging-port=9333'
   });
-  assert.equal(res2.method, 'desktop-package');
-  assert.equal(psCalls2.length, 2);
-  assert.match(psCalls2[1].script, /Invoke-CommandInDesktopPackage/);
-  assert.equal(psCalls2[1].env.PT_PFN, 'OpenAI.Codex_2p2nqsd0c76g0');
+  await assert.rejects(launchWindowsCodexWithCdp(target, '9333', {
+    spawnImpl: () => assert.fail('no second launch'),
+    runPowerShellImpl: async () => { throw Error('activation timeout'); }
+  }), /activation timeout/);
+});
+
+test('standalone Windows executables keep their shell fallback', async () => {
+  const target = { kind:'exe', executablePath:'C:\\Program Files\\Codex.exe' };
+  const calls = [];
+  const result = await launchWindowsCodexWithCdp(target, '0', {
+    spawnImpl: () => {
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('error', Error('EACCES')));
+      return child;
+    },
+    runPowerShellImpl: async (script, env) => { calls.push({ script, env }); }
+  });
+  assert.equal(result.method, 'exe-shell');
+  assert.equal(calls[0].env.PT_EXE, target.executablePath);
 });
 
 test('findWindowsCodexProcesses recognizes quoted --remote-debugging-port arguments', () => {

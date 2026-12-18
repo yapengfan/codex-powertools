@@ -16,6 +16,13 @@ test('opt-in login starts only a missing client on a free fixed loopback port', 
   assert.equal(await launchAtLogin({ port }, deps), 'port-unavailable');
   await new Promise(resolve => socket.close(resolve));
   assert.equal(await launchAtLogin({ port }, { ...deps, list:async () => [{ hasWindow:false }] }), 'already-running');
+  // A concurrent Start menu activation can appear during the loopback probe.
+  let checks = 0;
+  assert.equal(await launchAtLogin({ port }, {
+    ...deps, list:async () => ++checks === 1 ? [] : [{ pid:42, hasWindow:false }]
+  }), 'already-running');
+  assert.equal(checks, 2);
+  assert.deepEqual(calls, []);
   assert.equal(await launchAtLogin({ port }, deps), 'launched');
   assert.deepEqual(calls, [[target, port]]);
 });

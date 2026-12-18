@@ -94,6 +94,9 @@ export function decideDaemonAction(processes, state, options = {}) {
   if (options.requireVisible && candidates.length > 1) {
     return { action: 'wait_visible', reason: 'ambiguous' };
   }
+  if (options.requireVisible && processes.length > 1) {
+    return { action: 'wait_restart', pid: plain.pid, reason: 'conflict' };
+  }
 
   const now = options.now ?? Date.now();
   const maxFreshSeconds = options.maxFreshSeconds ?? 15;
@@ -262,7 +265,9 @@ export async function runDaemon(options = {}) {
             const relaunchTarget = winTarget ?? (matched?.executablePath
               ? { kind: 'exe', executablePath: matched.executablePath, exeName: path.basename(matched.executablePath) }
               : options.app);
-            ok = await relaunchWindowsCodexProcess(decision.pid, relaunchTarget, cdpPort);
+            ok = await relaunchWindowsCodexProcess(decision.pid, relaunchTarget, cdpPort, {
+              expectedProcess: matched, listImpl: listProcesses
+            });
           } else {
             ok = await relaunchCodexProcess(decision.pid, macAppPath, cdpPort);
           }
@@ -271,10 +276,12 @@ export async function runDaemon(options = {}) {
             // blacklist its fresh successor for the entire cooldown.
             if (isWin && !isProcessAlive(decision.pid)) state.lastRelaunchAt = 0;
             state.ignoredPids.add(decision.pid);
-            setStatus(`等待 Codex（PID ${decision.pid}）退出超时，已跳过本次自动重启`);
+            setStatus(`Codex（PID ${decision.pid}）已退出、状态变化或端口不可用，已取消本次接管`);
           }
           interval = 1500;
         } else if (decision.action === 'attach') {
+          // A completed takeover must not blacklist a fast user reopen.
+          if (isWin) state.lastRelaunchAt = 0;
           try {
             const results = await mountOnce(decision.port);
             if (results.length && results.every(r => r.visible)) options.health?.('attached');

@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -174,9 +175,9 @@ export function findWindowsCodexProcesses(rawInput, target = null, nowMs = Date.
     if (!Number.isInteger(pid) || pid <= 0 || !command) continue;
 
     // Exclude Chromium / Electron helper subprocesses (renderer, gpu-process, utility, crashpad).
-    if (/(?:^|\s)--type(?:=|\s)/i.test(command)) continue;
+    if (/(?:^|[\s"])--type(?:=|\s)/i.test(command)) continue;
     // Exclude isolated preview windows.
-    if (/(?:^|\s)--user-data-dir(?:=|\s|$)/i.test(command)) continue;
+    if (/(?:^|[\s"])--user-data-dir(?:=|\s|$)/i.test(command)) continue;
     if (isLikelyWindowsCliProcess(executablePath, command)) continue;
     if (!matchesWindowsTarget({ name, executablePath, commandLine: command }, target)) continue;
 
@@ -188,6 +189,7 @@ export function findWindowsCodexProcesses(rawInput, target = null, nowMs = Date.
 
     processes.push({
       pid,
+      creationMs,
       name,
       executablePath,
       elapsedSeconds,
@@ -216,8 +218,7 @@ export function getTargetProcessNames(target) {
 export function describeWindowsTarget(target) {
   if (!target) return '自动检测（Codex / ChatGPT）';
   if (target.kind === 'msix') {
-    const via = target.executionAliasPath ? 'AppExecutionAlias' : 'MSIX DesktopPackage';
-    return `${target.packageFamilyName} (${via})`;
+    return `${target.packageFamilyName}!${target.appId || 'App'} (MSIX)`;
   }
   return target.executablePath || target.displayName || '自动检测';
 }
@@ -573,9 +574,31 @@ async function startProcessViaPowerShell(filePath, args, runPowerShellImpl = run
   );
 }
 
+const ACTIVATE_APP_SCRIPT = `
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PowertoolsActivation {
+  [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+  class Manager {}
+  [ComImport, Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IApplicationActivationManager {
+    void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appId,
+                             [MarshalAs(UnmanagedType.LPWStr)] string args, uint options, out uint pid);
+  }
+  public static uint Launch(string appId, string args) {
+    uint pid;
+    ((IApplicationActivationManager)new Manager()).ActivateApplication(appId, args, 0, out pid);
+    return pid;
+  }
+}
+'@
+[PowertoolsActivation]::Launch($env:PT_AUMID, $env:PT_ARGS)
+`;
+
 export async function launchWindowsCodexWithCdp(targetOrSpec, port = '0', options = {}) {
   const {
-    fileExistsImpl = fileExists,
     spawnImpl = spawn,
     runPowerShellImpl = runPowerShell
   } = options;
@@ -590,52 +613,57 @@ export async function launchWindowsCodexWithCdp(targetOrSpec, port = '0', option
     '--remote-debugging-port=' + String(port)
   ];
 
-  if (target.kind === 'msix') {
-    if (target.executionAliasPath && await fileExistsImpl(target.executionAliasPath)) {
-      try {
-        await spawnDetached(target.executionAliasPath, cdpArgs, spawnImpl);
-        return { method: 'alias', target };
-      } catch {
-        // Node/libuv spawn can fail with EACCES/ENOENT on WindowsApps AppExecLink reparse points;
-        // ShellExecuteEx via Start-Process resolves AppExecutionAliases natively.
-        try {
-          await startProcessViaPowerShell(target.executionAliasPath, cdpArgs, runPowerShellImpl);
-          return { method: 'alias-shell', target };
-        } catch {}
-      }
-    }
-    const command = target.relativeExecutable || target.exeName || target.executablePath;
-    if (target.packageFamilyName && command) {
-      try {
-        await runPowerShellImpl(
-          "$ErrorActionPreference = 'Stop'; Invoke-CommandInDesktopPackage -PackageFamilyName $env:PT_PFN -AppId $env:PT_APP_ID -Command $env:PT_CMD -Args $env:PT_ARGS",
-          {
-            PT_PFN: target.packageFamilyName,
-            PT_APP_ID: target.appId || 'App',
-            PT_CMD: command,
-            PT_ARGS: cdpArgs.join(' ')
-          },
-          10000
-        );
-        return { method: 'desktop-package', target };
-      } catch (err) {
-        if (!target.executablePath || !(await fileExistsImpl(target.executablePath))) {
-          throw Error(`无法通过 MSIX 容器带调试参数启动 ${target.packageFamilyName}：${err.message}`);
-        }
-      }
+  // The execution alias selects web/chatgpt-desktop instead of web/Codex.
+  // A raw exe launch can also lose MSIX identity. Match Start's activation.
+  if (target.kind === 'msix' && target.packageFamilyName) {
+    const env = {
+      PT_AUMID: target.packageFamilyName + '!' + (target.appId || 'App'),
+      PT_ARGS: cdpArgs.join(' ')
+    };
+    await runPowerShellImpl(ACTIVATE_APP_SCRIPT, env, 15000);
+    // Never issue a second activation on a timeout or an uncertain result.
+    return { method: 'app-id', target };
+  }
+  if (target.executablePath) {
+    try {
+      await spawnDetached(target.executablePath, cdpArgs, spawnImpl);
+      return { method: 'exe', target };
+    } catch {
+      await startProcessViaPowerShell(target.executablePath, cdpArgs, runPowerShellImpl);
+      return { method: 'exe-shell', target };
     }
   }
 
-  if (!target.executablePath) {
-    throw Error('无法确定 Codex 桌面端可执行文件路径。');
-  }
+  throw Error('无法确定 Codex 桌面端可执行文件路径。');
+}
+
+// Reserve a fixed port while rechecking for a concurrent launch. Electron
+// needs the socket back before spawning, then owns the profile singleton.
+async function withFreePort(port, check) {
+  const probe = createServer();
   try {
-    await spawnDetached(target.executablePath, cdpArgs, spawnImpl);
-    return { method: 'exe', target };
-  } catch {
-    await startProcessViaPowerShell(target.executablePath, cdpArgs, runPowerShellImpl);
-    return { method: 'exe-shell', target };
+    if (Number(port)) {
+      try {
+        await new Promise((resolve, reject) => {
+          probe.once('error', reject);
+          probe.listen(Number(port), '127.0.0.1', resolve);
+        });
+      } catch (error) {
+        if (error.code === 'EADDRINUSE' || error.code === 'EACCES') return 'port-unavailable';
+        throw error;
+      }
+    }
+    return await check();
+  } finally {
+    if (probe.listening) await new Promise(resolve => probe.close(resolve));
   }
+}
+
+export async function launchWindowsIfIdle(target, port, { list = listWindowsCodexProcesses, launch = launchWindowsCodexWithCdp } = {}) {
+  const blocked = await withFreePort(port, async () => (await list(target)).length ? 'already-running' : null);
+  if (blocked) return blocked;
+  await launch(target, port);
+  return 'launched';
 }
 
 export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0', options = {}) {
@@ -645,6 +673,8 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
     killImpl = (targetPid, signal) => process.kill(targetPid, signal),
     delayImpl = delay,
     launchImpl = launchWindowsCodexWithCdp,
+    listImpl = listWindowsCodexProcesses,
+    expectedProcess,
     graceTimeoutMs = 1500,
     forceTimeoutMs = 3500
   } = options;
@@ -652,6 +682,13 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
   // Abort if the target process has already exited (e.g. closed by user or another takeover)
   // so we never spawn a duplicate Codex instance.
   if (!isAliveImpl(pid)) return false;
+  const target = targetOrSpec?.kind ? targetOrSpec : await discoverWindowsCodexTarget(targetOrSpec);
+  if (!target) return false;
+  const current = expectedProcess ? await withFreePort(port, () => listImpl(target)) : await listImpl(target);
+  if (current === 'port-unavailable') return false;
+  if (current.length !== 1 || current[0].pid !== pid || !isAliveImpl(pid)) return false;
+  if (expectedProcess && (!current[0].hasWindow || current[0].hasCdp ||
+      current[0].creationMs !== expectedProcess.creationMs || current[0].elapsedSeconds > 15)) return false;
 
   // 1. Try graceful WM_CLOSE via taskkill without /F first.
   //    During early startup (before a top-level window exists) taskkill without /F fails immediately,
@@ -661,7 +698,8 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
     await execFileImpl('taskkill.exe', ['/PID', String(pid)], { windowsHide: true });
     gracefulSent = true;
   } catch {
-    gracefulSent = false;
+    // An already exiting client is not a successful takeover.
+    if (!isAliveImpl(pid)) return false;
   }
 
   if (gracefulSent && isAliveImpl(pid)) {
@@ -672,15 +710,15 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
     }
   }
 
-  // 2. If still running (no window yet, or close-to-tray ignored WM_CLOSE),
-  //    force-terminate the process tree so Electron helpers release profile locks.
+  // On Windows, WM_CLOSE usually hides the app in the tray. An actual
+  // exit during that grace period may instead be the user's Quit.
+  if (expectedProcess && !isAliveImpl(pid)) return false;
   if (isAliveImpl(pid)) {
     try {
       await execFileImpl('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
     } catch {
-      if (isAliveImpl(pid)) {
-        try { killImpl(pid, 'SIGKILL'); } catch {}
-      }
+      if (!isAliveImpl(pid)) return false;
+      try { killImpl(pid, 'SIGKILL'); } catch {}
     }
     const forceDeadline = Date.now() + forceTimeoutMs;
     while (Date.now() < forceDeadline) {
@@ -691,8 +729,7 @@ export async function relaunchWindowsCodexProcess(pid, targetOrSpec, port = '0',
 
   if (isAliveImpl(pid)) return false;
   await delayImpl(500);
-  await launchImpl(targetOrSpec, port, options);
-  return true;
+  return await launchWindowsIfIdle(target, port, { list:listImpl, launch:launchImpl }) === 'launched';
 }
 
 const FIND_RUNTIME_PIDS_SCRIPT = `

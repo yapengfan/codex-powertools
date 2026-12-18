@@ -39,11 +39,13 @@ async function windowsActivePortCandidates(homeDir, env) {
   const appData = env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
   const localAppData = env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
   const candidates = [
+    path.join(appData, 'Codex', 'web', 'Codex', 'DevToolsActivePort'),
     path.join(appData, 'Codex', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
     path.join(appData, 'Codex', 'DevToolsActivePort'),
     path.join(appData, 'ChatGPT', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
     path.join(appData, 'ChatGPT', 'DevToolsActivePort'),
     path.join(appData, 'OpenAI', 'Codex', 'DevToolsActivePort'),
+    path.join(localAppData, 'Codex', 'web', 'Codex', 'DevToolsActivePort'),
     path.join(localAppData, 'Codex', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
     path.join(localAppData, 'Codex', 'DevToolsActivePort'),
     path.join(localAppData, 'ChatGPT', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
@@ -67,16 +69,19 @@ async function windowsActivePortCandidates(homeDir, env) {
     for (const dirName of packageDirs) {
       const pkgDir = path.join(packagesRoot, dirName);
       candidates.push(
+        path.join(pkgDir, 'LocalCache', 'Roaming', 'Codex', 'web', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Roaming', 'Codex', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Roaming', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Roaming', 'ChatGPT', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Roaming', 'ChatGPT', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Roaming', 'OpenAI', 'Codex', 'DevToolsActivePort'),
+        path.join(pkgDir, 'LocalCache', 'Local', 'Codex', 'web', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Local', 'Codex', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Local', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Local', 'ChatGPT', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Local', 'ChatGPT', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalCache', 'Local', 'OpenAI', 'Codex', 'DevToolsActivePort'),
+        path.join(pkgDir, 'LocalState', 'Codex', 'web', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalState', 'Codex', 'web', 'chatgpt-desktop', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalState', 'Codex', 'DevToolsActivePort'),
         path.join(pkgDir, 'LocalState', 'DevToolsActivePort')
